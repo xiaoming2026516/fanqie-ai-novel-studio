@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>番茄 AI 小说工坊 · 本地创作台</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">墨</div>
+      <div>
+        <h1>番茄 AI 小说工坊</h1>
+        <p>从题材定位到投稿导出 · 数据只存在你的浏览器里</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="btn ghost" id="btnRulesTop">平台规则</button>
+      <button class="btn ghost" id="btnImport">导入工程</button>
+      <button class="btn ghost" id="btnSave">保存</button>
+      <button class="btn primary" id="btnSettings">API 设置</button>
+      <input type="file" id="fileImport" accept="application/json" hidden>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="side-head">
+        <h2>我的作品</h2>
+        <button class="btn primary sm" id="btnNew">+ 新建</button>
+      </div>
+      <div id="projectList" class="project-list"></div>
+      <div class="side-foot">
+        <div class="side-stat" id="sideStats"></div>
+        <div class="side-tip">所有数据保存在本机 localStorage，不会上传。</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <nav class="tabs" id="tabs">
+        <button class="tab active" data-tab="setup">① 作品设定</button>
+        <button class="tab" data-tab="outline">② 大纲分章</button>
+        <button class="tab" data-tab="write">③ 正文写作</button>
+        <button class="tab" data-tab="export">④ 投稿导出</button>
+        <button class="tab" data-tab="rules">⑤ 平台规则</button>
+      </nav>
+
+      <!-- ① 作品设定 -->
+      <section class="panel active" id="panel-setup">
+        <div class="panel-head">
+          <div>
+            <h2>作品设定</h2>
+            <p>设定越具体，生成的内容越贴近番茄读者。核心创意请由你亲自把关。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost sm" id="btnGenTitle">生成书名候选</button>
+            <button class="btn accent sm" id="btnGenSynopsis">生成简介</button>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <label class="field span2">
+            <span>书名 <em>建议 20 字内，含核心类型词</em></span>
+            <input id="f-title" type="text" placeholder="例：重生九零，我把渣爹送进去了">
+          </label>
+
+          <label class="field">
+            <span>频道 / 赛道</span>
+            <select id="f-channel">
+              <option value="男频长篇">男频长篇</option>
+              <option value="女频长篇">女频长篇</option>
+              <option value="短故事">短故事（6000 字—8 万字，新人友好）</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>题材分类</span>
+            <select id="f-genre"></select>
+          </label>
+
+          <label class="field span2">
+            <span>一句话卖点 <em>核心冲突 + 反差感</em></span>
+            <input id="f-hook" type="text" placeholder="例：被全家抛弃后，我靠遗产鉴定把他们全送上了法庭">
+          </label>
+
+          <label class="field span2">
+            <span>核心设定 / 金手指 <em>写清能力、限制与代价</em></span>
+            <textarea id="f-gold" rows="3" placeholder="例：能听见物品的心声，但每使用一次会丢失一段自己的记忆……"></textarea>
+          </label>
+
+          <label class="field">
+            <span>主角人设</span>
+            <textarea id="f-hero" rows="4" placeholder="身份、性格、执念、弱点"></textarea>
+          </label>
+
+          <label class="field">
+            <span>反派与主要冲突</span>
+            <textarea id="f-villain" rows="4" placeholder="对手是谁、想要什么、为什么针对主角"></textarea>
+          </label>
+
+          <label class="field">
+            <span>文风节奏</span>
+            <select id="f-style">
+              <option value="快节奏爽文">快节奏爽文（三章内第一个爽点）</option>
+              <option value="情绪流">情绪流（先虐后爽，强代入）</option>
+              <option value="悬疑氛围">悬疑氛围（规则怪谈 / 推理）</option>
+              <option value="轻松幽默">轻松幽默（反差笑点）</option>
+              <option value="现实向">现实向（职业流 / 世情）</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>人称视角</span>
+            <select id="f-pov">
+              <option value="第三人称">第三人称</option>
+              <option value="第一人称">第一人称</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>计划总字数</span>
+            <input id="f-target" type="number" min="6000" step="1000" value="150000">
+          </label>
+
+          <label class="field">
+            <span>计划章节数</span>
+            <input id="f-chapters" type="number" min="3" max="400" value="50">
+          </label>
+
+          <label class="field span2">
+            <span>禁忌与避雷 <em>不写的内容、不出现的套路</em></span>
+            <textarea id="f-taboos" rows="2" placeholder="例：不写恋爱脑、不写套路真假千金、不出现楔子/前言"></textarea>
+          </label>
+        </div>
+
+        <div class="result-card" id="synopsisCard" hidden>
+          <div class="result-head"><h3>简介候选</h3><button class="btn ghost sm" id="copySynopsis">复制</button></div>
+          <div id="synopsisText" class="result-text"></div>
+        </div>
+        <div class="result-card" id="titleCard" hidden>
+          <div class="result-head"><h3>书名候选</h3><button class="btn ghost sm" id="copyTitles">复制</button></div>
+          <div id="titleText" class="result-text"></div>
+        </div>
+      </section>
+
+      <!-- ② 大纲分章 -->
+      <section class="panel" id="panel-outline">
+        <div class="panel-head">
+          <div>
+            <h2>大纲与分章</h2>
+            <p>先有主线与爽点分布，再拆章节。每章都要有冲突和章末钩子。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn accent" id="btnGenOutline">生成故事大纲</button>
+            <button class="btn primary" id="btnGenChapters">生成分章规划</button>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>故事大纲</span>
+          <textarea id="f-outline" rows="14" placeholder="点击「生成故事大纲」后在此编辑……"></textarea>
+        </label>
+
+        <div class="section-head">
+          <h3>分章规划 <small id="chapterCount"></small></h3>
+          <button class="btn ghost sm" id="btnAddChapter">+ 手动添加章节</button>
+        </div>
+        <div id="chapterPlan" class="chapter-plan"></div>
+      </section>
+
+      <!-- ③ 正文写作 -->
+      <section class="panel" id="panel-write">
+        <div class="panel-head">
+          <div>
+            <h2>正文写作</h2>
+            <p>生成后请通读改写：把概述改成场景，把套路换成你的创意。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost" id="btnPolish">去 AI 味精修</button>
+            <button class="btn ghost" id="btnContinue">续写 500 字</button>
+            <button class="btn primary" id="btnGenChapter">生成正文</button>
+          </div>
+        </div>
+
+        <div class="write-toolbar">
+          <select id="writeChapterSelect" class="chapter-select"></select>
+          <label class="mini-field">目标字数 <input id="f-chapterWords" type="number" min="1000" max="20000" step="500" value="2500"></label>
+          <label class="mini-field">批量生成 <input id="f-batchCount" type="number" min="1" max="5" value="1"> 章</label>
+          <button class="btn ghost sm" id="btnBatch">批量生成</button>
+          <span class="grow"></span>
+          <button class="btn ghost sm" id="btnPrevChapter">上一章</button>
+          <button class="btn ghost sm" id="btnNextChapter">下一章</button>
+        </div>
+
+        <div class="write-meta" id="writeMeta"></div>
+
+        <label class="field">
+          <span>章节标题</span>
+          <input id="f-chapterTitle" type="text" placeholder="第1章 事件标题">
+        </label>
+        <label class="field">
+          <span>本章大纲 / 冲突 / 钩子</span>
+          <textarea id="f-chapterOutline" rows="3"></textarea>
+        </label>
+        <label class="field">
+          <span>正文 <em id="wordCount"></em></span>
+          <textarea id="f-content" class="content-editor" rows="22" placeholder="点击「生成正文」开始……"></textarea>
+        </label>
+        <div class="check-bar" id="checkBar"></div>
+      </section>
+
+      <!-- ④ 投稿导出 -->
+      <section class="panel" id="panel-export">
+        <div class="panel-head">
+          <div>
+            <h2>投稿导出</h2>
+            <p>导出为平台可识别的 TXT 稿件，再手动上传到作家后台。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost" id="btnCopyChapter">复制本章</button>
+            <button class="btn ghost" id="btnExportInfo">复制投稿信息卡</button>
+            <button class="btn primary" id="btnExportBook">导出全书 TXT</button>
+          </div>
+        </div>
+
+        <div class="notice warn">
+          <strong>重要：本工具不会、也不能自动提交到番茄小说。</strong>
+          番茄小说没有公开的投稿 API，自动批量上传属于平台明令打击的「大规模量产低质内容」，可能导致拒签、限流、下架甚至永久封号。
+          正确姿势：用本工具做设定、大纲和初稿 → 你亲自改写打磨 → 在作家后台 / 作家助手手动发布。
+        </div>
+
+        <div class="export-grid">
+          <div class="card">
+            <h3>发布前自查</h3>
+            <div id="selfCheck" class="check-list"></div>
+          </div>
+          <div class="card">
+            <h3>投稿路径速查</h3>
+            <div class="kv"><span>电脑端</span><b>fanqienovel.com → 注册 → 作家专区 → 作品管理 → 创建新书</b></div>
+            <div class="kv"><span>手机端</span><b>番茄作家助手 App → 作品 / 短故事 → 新建</b></div>
+            <div class="kv"><span>短故事内投</span><b>fanqiexiaoshuoduangushi@bytedance.com（3–5 工作日回复）</b></div>
+            <div class="kv"><span>章节要求</span><b>单章正文 ≥ 1000 字，标题用「第X章 标题」</b></div>
+            <div class="kv"><span>新人门槛</span><b>Lv.0/Lv.1 新书只能完本签约，15 万或 30 万字后整书审核</b></div>
+            <div class="kv"><span>变现</span><b>签约后按广告听读分成；打赏扣渠道费后作者 70%；未签约无稿费</b></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>投稿信息卡预览</h3>
+          <pre id="infoPreview" class="info-preview"></pre>
+        </div>
+      </section>
+
+      <!-- ⑤ 平台规则 -->
+      <section class="panel" id="panel-rules">
+        <div class="panel-head">
+          <div>
+            <h2>平台规则与题材风向</h2>
+            <p>整理自番茄作家专区公开公告与榜单报道，截至 2026 年 12 月；实际以作家后台最新公告为准。</p>
+          </div>
+        </div>
+        <div id="rulesContent"></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- API 设置弹窗 -->
+<div class="modal hidden" id="modalSettings">
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-box">
+    <div class="modal-head"><h2>API 设置</h2><button class="icon-btn" data-close>×</button></div>
+    <div class="modal-body">
+      <label class="field">
+        <span>服务商预设</span>
+        <select id="s-preset">
+          <option value="https://api.deepseek.com/v1|deepseek-chat">DeepSeek</option>
+          <option value="https://api.moonshot.cn/v1|moonshot-v1-32k">Moonshot  Kimi</option>
+          <option value="https://dashscope.aliyuncs.com/compatible-mode/v1|qwen-plus">通义千问（兼容模式）</option>
+          <option value="https://api.openai.com/v1|gpt-4o-mini">OpenAI</option>
+          <option value="http://localhost:11434/v1|qwen2.5:14b">本地 Ollama</option>
+          <option value="custom">自定义</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Base URL <em>不含 /chat/completions</em></span>
+        <input id="s-base" type="text">
+      </label>
+      <label class="field">
+        <span>模型名称</span>
+        <input id="s-model" type="text">
+      </label>
+      <label class="field">
+        <span>API Key <em>保存在本机浏览器，不随工程导出</em></span>
+        <input id="s-key" type="password" placeholder="sk-...">
+      </label>
+      <label class="field">
+        <span>温度 <b id="s-tempVal"></b> <em>越高越有想象力，越低越稳定</em></span>
+        <input id="s-temp" type="range" min="0.2" max="1.2" step="0.05">
+      </label>
+      <label class="check-field"><input id="s-stream" type="checkbox"> 流式输出（逐字显示）</label>
+      <div class="notice info">
+        直接双击 index.html 也能用，但需要服务商允许浏览器跨域。更稳妥的方式：在项目目录执行
+        <code>node server.mjs</code>，然后打开 <code>http://127.0.0.1:8787</code>，请求会经本机代理转发，规避跨域问题。
+      </div>
+      <div class="test-row">
+        <button class="btn ghost" id="btnTest">测试连接</button>
+        <span id="testResult"></span>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" data-close>取消</button>
+      <button class="btn primary" id="btnSaveSettings">保存设置</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<div id="loading" class="loading hidden"><div class="spinner"></div><span id="loadingText">正在生成……</span></div>
+
+<script src="app.js"></script>
+</body>
+</html>
