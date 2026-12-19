@@ -156,6 +156,35 @@ input[type=checkbox]{accent-color:var(--brand);width:16px;height:16px}
 .tag.ok{background:#eaf5ef;border-color:#b7d8c5;color:var(--accent-dark)}
 .tag.bad{background:#fdece7;border-color:#e9b7a9;color:var(--brand-dark)}
 
+/* revise */
+.revise-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}
+@media(max-width:980px){.revise-layout{grid-template-columns:1fr}}
+.revise-chat-card{margin-top:0}
+.revise-chat{display:flex;flex-direction:column;gap:12px;max-height:340px;min-height:130px;overflow:auto;padding-right:6px}
+.msg{display:flex;gap:10px;align-items:flex-start}
+.msg .avatar{width:28px;height:28px;flex:none;border-radius:7px;display:grid;place-items:center;font-size:13px;background:#f0e9db;color:var(--ink-2)}
+.msg.ai .avatar{background:var(--accent);color:#fff}
+.msg .bubble{flex:1;min-width:0;background:#f7f2e8;border-radius:9px;padding:9px 12px;font-size:13px;line-height:1.7;white-space:pre-wrap;word-break:break-word}
+.msg.ai .bubble{background:#eef5f2}
+.msg .bubble .mtime{display:block;font-size:11px;color:var(--ink-3);margin-top:4px}
+.revise-empty{color:var(--ink-3);font-size:13px;text-align:center;padding:26px 0}
+.revise-input-row{display:flex;gap:10px;align-items:stretch;margin-top:14px}
+.revise-input-row textarea{flex:1;resize:vertical}
+.revise-input-row .btn{align-self:flex-end;height:42px}
+.revise-quick{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.revise-quick-label{font-size:12px;color:var(--ink-3);margin-right:2px}
+.chip{font-size:12px;padding:4px 10px;border:1px solid var(--line-strong);background:#fffdf8;border-radius:20px;color:var(--ink-2)}
+.chip:hover{border-color:var(--accent);color:var(--accent-dark)}
+.revise-scope{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
+.revise-scope select{max-width:180px;padding:5px 8px}
+.revise-hint{font-size:12px;color:var(--ink-3)}
+.revise-side .card,.revise-side{margin-top:0}
+.revise-preview{font-size:12px;color:var(--ink-2);line-height:1.8;margin-top:10px;max-height:300px;overflow:auto}
+.revise-preview .rv-item{padding:6px 0;border-bottom:1px dashed var(--line)}
+.revise-preview .rv-item:last-child{border-bottom:0}
+.revise-preview .rv-item b{color:var(--brand);font-weight:600}
+.revise-tip{margin-top:16px;padding:10px 12px;background:#eef4f7;border-radius:8px;font-size:12px;color:#375e70;line-height:1.7}
+
 /* notices */
 .notice{border-radius:9px;padding:12px 14px;font-size:13px;margin-bottom:16px;line-height:1.7}
 .notice.warn{background:#fff5e6;border:1px solid #f0d3a0;color:#7a5417}
