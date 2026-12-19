@@ -1373,6 +1373,11 @@
       if (!body.trim()) { toast('当前章节没有正文可复制', true); return; }
       copyText(body, '本章正文已复制（不含标题，可直接粘贴到番茄正文框）');
     });
+    $('btnCopyTitle').addEventListener('click', () => {
+      const title = $('f-chapterTitle').value.trim();
+      if (!title) { toast('当前章节没有标题可复制', true); return; }
+      copyText(title, '本章标题已复制，可直接粘贴到番茄标题框');
+    });
     $('btnExportInfo').addEventListener('click', () => copyText(infoCard(project()), '投稿信息卡已复制'));
     $('copySynopsis').addEventListener('click', () => copyText($('synopsisText').textContent, '简介已复制'));
     $('copyTitles').addEventListener('click', () => copyText($('titleText').textContent, '书名候选已复制'));
