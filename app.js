@@ -272,39 +272,81 @@
     finally { setBusy(false); hideLoading(); }
   }
 
+  const PLAN_BATCH = 30;
+
   async function genChapters() {
     if (!assertReady()) return;
     const p = project();
     if (!p.outline.trim()) { toast('请先生成或填写故事大纲', true); return; }
-    const n = Math.max(3, Math.min(200, Number(p.planChapters) || 30));
+    const n = Math.max(3, Math.min(1000, Number(p.planChapters) || 30));
     const per = Math.max(1000, Math.min(6000, Math.round((Number(p.targetWords) || n * 2500) / n / 100) * 100));
-    setBusy(true); showLoading('正在拆分 ' + n + ' 章……');
-    try {
-      const out = await callLLM(baseSystem(p) + channelGuide(p), [
-        '依据下面的故事大纲，输出 ' + n + ' 章的分章规划。',
-        '只输出一个 JSON 数组，不要代码块标记，不要任何解释文字。数组中每个对象格式：',
-        '{"title":"第1章 章节名","words":' + per + ',"conflict":"本章核心冲突","payoff":"本章爽点","hook":"章末钩子"}',
-        '要求：标题统一用「第X章 章节名」；第 3 章内必须出现第一个爽点；每 3 章一个小高潮；每章冲突具体、钩子留悬念；不要楔子和前言。',
-        '',
-        '【故事大纲】',
-        p.outline.slice(0, 8000)
-      ].join('\n'), { maxTokens: 6000 });
-      const arr = parseJsonArray(out);
-      p.chapters = arr.slice(0, n).map((c, i) => ({
-        id: uid(),
-        title: String(c.title || ('第' + (i + 1) + '章')).trim(),
-        words: Math.max(1000, Number(c.words) || per),
-        conflict: String(c.conflict || ''),
-        payoff: String(c.payoff || ''),
-        hook: String(c.hook || ''),
-        content: ''
-      }));
-      p.activeChapterId = p.chapters[0] ? p.chapters[0].id : null;
+    const collected = [];
+    const prevLines = [];
+    let short = false;
+
+    const commit = (msg, bad) => {
+      p.chapters = collected;
+      p.activeChapterId = collected[0] ? collected[0].id : null;
       saveState();
       renderOutline(); renderWrite(); renderExport(); renderProjects();
-      toast('已生成 ' + p.chapters.length + ' 章规划');
-    } catch (e) { toast('生成失败：' + e.message, true); }
-    finally { setBusy(false); hideLoading(); }
+      toast(msg, !!bad);
+    };
+
+    setBusy(true);
+    showLoading('正在拆分 ' + n + ' 章……', true);
+    try {
+      for (let start = 0; start < n; start += PLAN_BATCH) {
+        const count = Math.min(PLAN_BATCH, n - start);
+        const firstNo = start + 1;
+        const lastNo = start + count;
+        showLoading('正在拆分第 ' + firstNo + '—' + lastNo + ' 章（共 ' + n + ' 章）……', true);
+        const prev = prevLines.slice(-10).join('、') || '（本批为开篇）';
+        const out = await callLLM(baseSystem(p) + channelGuide(p), [
+          '依据下面的故事大纲，输出第 ' + firstNo + ' 章到第 ' + lastNo + ' 章，共 ' + count + ' 章的分章规划。',
+          '只输出一个 JSON 数组，不要代码块标记，不要任何解释文字。数组中每个对象格式：',
+          '{"title":"第' + firstNo + '章 章节名","words":' + per + ',"conflict":"本章核心冲突","payoff":"本章爽点","hook":"章末钩子"}',
+          '标题编号必须从「第' + firstNo + '章」严格连续排到「第' + lastNo + '章」，不得跳号、重排或使用中文数字。',
+          '要求：每章冲突具体、钩子留悬念；每 3 章一个小高潮；不要楔子和前言；不要与前面已列章节重复。',
+          firstNo === 1 ? '全书第 3 章内必须出现第一个爽点。' : '',
+          '',
+          '【前面已规划的章节（不要重复）】',
+          prev,
+          '',
+          '【故事大纲】',
+          p.outline.slice(0, 8000)
+        ].filter(Boolean).join('\n'), { maxTokens: 8000 });
+        const arr = parseJsonArray(out);
+        arr.slice(0, count).forEach((c, i) => {
+          const no = firstNo + i;
+          let title = String(c.title || '').trim() || '新章节';
+          title = /^第\s*\d+\s*章/.test(title)
+            ? title.replace(/^第\s*\d+\s*章/, '第' + no + '章')
+            : '第' + no + '章 ' + title;
+          collected.push({
+            id: uid(),
+            title: title,
+            words: Math.max(1000, Number(c.words) || per),
+            conflict: String(c.conflict || ''),
+            payoff: String(c.payoff || ''),
+            hook: String(c.hook || ''),
+            content: ''
+          });
+          prevLines.push('第' + no + '章《' + title + '》');
+        });
+        if (collected.length < lastNo) { short = true; break; }
+      }
+      if (short) {
+        commit('模型返回章节不足，已保留前 ' + collected.length + ' 章；剩余章节可用「手动添加章节」补齐', true);
+      } else {
+        commit('已生成 ' + collected.length + ' 章规划');
+      }
+    } catch (e) {
+      if (collected.length) {
+        commit('生成在第 ' + (collected.length + 1) + ' 章附近中断，已保留前 ' + collected.length + ' 章：' + e.message, true);
+      } else {
+        toast('生成失败：' + e.message, true);
+      }
+    } finally { setBusy(false); hideLoading(); }
   }
 
   function recentContext(p, index) {
