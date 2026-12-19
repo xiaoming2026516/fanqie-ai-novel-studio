@@ -997,6 +997,170 @@
     toast('全书 TXT 已导出');
   }
 
+  function pad3(n) { return String(n).padStart(3, '0'); }
+
+  function pickSynopsis(syn) {
+    const m = /【版本二[^】]*】\s*([\s\S]*?)(?=【版本|\s*$)/.exec(syn || '');
+    return (m ? m[1].trim() : '') || (syn || '').trim();
+  }
+
+  function packTags(p) {
+    const male = p.channel !== '女频长篇';
+    if (p.channel === '短故事') {
+      return [
+        '【阅读标签（读者可见，影响推荐与读完率）】',
+        '主分类（选1个）：悬疑脑洞 / 现实情感（按内容二选一）',
+        '主题（≤2）：悬疑 / 反转',
+        '角色（≤2）：普通人 / 无女主',
+        '情节（≤2）：系统 / 打脸',
+        '',
+        '【内容标签（读者不可见，用于匹配征文与扶持活动，宁少勿滥）】',
+        '情节（≤4）：破案 / 推理 / 逆袭 / 复仇',
+        '人设（≤4）：高智商 / 普通人 / 职工',
+        '情感（≤2）：无CP',
+        '世界观（≤1）：规则怪谈 / 都市异闻',
+        '',
+        '注意：两个标签池互相独立；以作家后台实际显示为准，找不到就选最接近的，不用凑满。'
+      ].join('\n');
+    }
+    return [
+      '【阅读标签（读者可见，影响推荐与读完率）】',
+      '主分类（选1个）：' + (male ? '悬疑脑洞' : '悬疑脑洞 / 现实情感'),
+      '主题（≤2）：悬疑 / 规则怪谈',
+      '角色（≤2）：' + (male ? '无女主 / 神探' : '大女主 / 无CP'),
+      '情节（≤2）：系统 / 破案（想更爽可把「破案」换成「打脸」）',
+      '',
+      '【内容标签（读者不可见，用于匹配征文与扶持活动，宁少勿滥）】',
+      '情节（≤4）：破案 / 推理 / 捉鬼 / 复仇',
+      '人设（≤4）：高智商 / 玄学大佬 / 职工',
+      '情感（≤2）：无CP',
+      '世界观（≤1）：规则怪谈',
+      '',
+      '注意：两个标签池互相独立，同名候选在不同字段含义不同。',
+      '页面支持按关键词搜索标签。以作家后台实际显示为准，找不到就选最接近的，不用凑满。'
+    ].join('\n');
+  }
+
+  function buildSubmissionFiles(p, cover) {
+    const total = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
+    const syn2 = pickSynopsis(p.synopsis);
+    const root = (p.title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '-投稿包';
+    const files = [];
+
+    const steps = [
+      '【投稿步骤（电脑端）】',
+      '1. 打开 fanqienovel.com → 登录 → 进入「作家专区 / 作品中心」',
+      '2. 作品管理 → 创建新书 → 填写书名、分类、简介（用包内 01_简介.txt）',
+      '3. 上传封面（用包内 封面.jpg，若无则说明文件请自行制作，需 <5MB）',
+      '4. 勾选阅读标签与内容标签（见 02_标签方案.txt）',
+      '5. 创建作品后进入章节管理 → 逐章新建 → 从 03_分章正文/ 按顺序复制粘贴',
+      '   · 文件名已按章号排序，复制时连同章节标题一起贴入',
+      '   · 标题格式「第X章 标题」，平台要求单章正文 ≥ 1000 字',
+      '6. 全部上传后通读一遍 → 提交完本签约申请',
+      '   （新人 Lv.0/Lv.1 只能走完本/半连载签约，15 万或 30 万字整书审核）',
+      '7. 签约前核实信息；一旦点了「申请签约」就不能改，要等 21 天状态退回',
+      '',
+      '【手机端】番茄作家助手 App → 作品 → 新书 / 短故事 → 新建。',
+      '',
+      '【发布前自查】',
+      '[ ] 单章正文 ≥ 1000 字',
+      '[ ] 标题格式统一为「第X章 标题」',
+      '[ ] 无重复段落、无 AI 高频词堆砌',
+      '[ ] 字数达到主分类的签约门槛',
+      '[ ] 简介只保留一版（推荐版本二·情绪型），删掉「版本一/二/三」字样',
+      '',
+      '【合规提醒（重要）】',
+      '· 番茄没有公开投稿 API，自动批量上传属于平台明令打击的「大规模量产低质内容」，',
+      '  可能导致拒签、限流、下架甚至封号。本包只做整理，发布必须你在后台手动完成。',
+      '· 本书为 AI 辅助初稿，提交前请通读改写：核心创意、人物与文字需你亲自把关，',
+      '  确保原创性，避免被判「AI 粗制滥造」而不予签约。'
+    ].join('\n');
+
+    const manifest = [
+      '='.repeat(40),
+      '书名：' + (p.title || '（待定）'),
+      '频道 / 分类：' + p.channel + ' / ' + p.genre,
+      '规模：' + p.chapters.length + ' 章 / ' + total.toLocaleString() + ' 字',
+      '一句话卖点：' + (p.hook || '（待定）'),
+      '='.repeat(40),
+      steps,
+      '='.repeat(40),
+      '包内文件说明：',
+      '  00_投稿清单.txt     本文件',
+      '  01_简介.txt         推荐版本（情绪型），可直接复制进后台',
+      '  02_标签方案.txt     阅读标签 + 内容标签',
+      '  03_分章正文/        ' + p.chapters.length + ' 个 TXT，逐章上传用（按章号排序）',
+      '  04_全书正文.txt     全书合并版，供通读/备份',
+      '  封面.jpg / 封面说明.txt',
+      '  工程.json           原始工程，可导回工坊继续修改（不含 API Key）'
+    ].join('\n');
+
+    files.push({ name: root + '/00_投稿清单.txt', data: manifest });
+    files.push({ name: root + '/01_简介.txt', data: syn2 + '\n' });
+    files.push({ name: root + '/02_标签方案.txt', data: packTags(p) });
+    p.chapters.forEach((c, i) => {
+      const ct = c.title || ('第' + (i + 1) + '章');
+      files.push({ name: root + '/03_分章正文/第' + pad3(i + 1) + '章.txt', data: ct + '\n\n' + (c.content || '') });
+    });
+    const fullHead = (p.title || '未命名作品') + '\n\n简介：' + syn2.replace(/\n+/g, ' ') + '\n\n';
+    const full = fullHead + p.chapters.map(c => (c.title || '') + '\n\n' + (c.content || '')).join('\n\n\n');
+    files.push({ name: root + '/04_全书正文.txt', data: full });
+
+    if (cover && cover.data) {
+      files.push({ name: root + '/封面.' + (cover.ext || 'jpg'), data: cover.data });
+    } else {
+      files.push({
+        name: root + '/封面说明.txt',
+        data: '本次未附带封面图。\n\n请在生成投稿包前，点击「封面图」选择一张 JPG/PNG 图片（<5MB），重新生成即可把封面打进包里。\n\n番茄封面要求：竖版、建议 2:3、文件小于 5MB。可用工坊生成的《我在阳间替阴间收账》-封面.jpg（1664×2496，0.79MB）。'
+      });
+    }
+
+    const proj = JSON.parse(JSON.stringify(p));
+    proj.reviseBackup = null;
+    files.push({ name: root + '/工程.json', data: JSON.stringify(proj, null, 2) });
+    return files;
+  }
+
+  function readCover(file) {
+    return new Promise((resolve, reject) => {
+      if (!file) return resolve(null);
+      const okType = /image\/(jpeg|png)/.test(file.type);
+      if (!okType) return reject(new Error('封面只支持 JPG 或 PNG 格式'));
+      if (file.size > 5 * 1024 * 1024) return reject(new Error('封面超过 5MB，请压缩后再选'));
+      const reader = new FileReader();
+      reader.onload = () => resolve({
+        data: new Uint8Array(reader.result),
+        ext: /png/i.test(file.type) ? 'png' : 'jpg'
+      });
+      reader.onerror = () => reject(new Error('读取封面失败'));
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  async function exportSubmissionPack() {
+    if (busy) return;
+    const p = project();
+    if (!p.chapters.length) { toast('还没有章节，无法打包', true); return; }
+    if (typeof SimpleZip === 'undefined') { toast('打包组件未加载，请刷新页面', true); return; }
+    setBusy(true); showLoading('正在打包投稿包……');
+    try {
+      const cover = await readCover($('packCover').files[0]);
+      const files = buildSubmissionFiles(p, cover);
+      const blob = SimpleZip.makeZip(files);
+      const name = (p.title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '-投稿包.zip';
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      toast('投稿包已生成：' + files.length + ' 个文件（约 ' + (blob.size / 1024 / 1024).toFixed(1) + ' MB）');
+    } catch (e) {
+      toast('打包失败：' + e.message, true);
+    } finally {
+      setBusy(false); hideLoading();
+    }
+  }
+
   function copyText(text, okMsg) {
     if (navigator.clipboard && window.isSecureContext) {
       navigator.clipboard.writeText(text).then(() => toast(okMsg)).catch(() => fallbackCopy(text, okMsg));
@@ -1179,6 +1343,14 @@
 
     $('btnExportProject').addEventListener('click', exportProject);
     $('btnExportBook').addEventListener('click', exportBook);
+    $('btnExportPack').addEventListener('click', exportSubmissionPack);
+    $('btnExportPack2').addEventListener('click', exportSubmissionPack);
+    $('packCover').addEventListener('change', e => {
+      const f = e.target.files[0];
+      $('packCoverHint').textContent = f
+        ? '已选：' + f.name + '（' + (f.size / 1024 / 1024).toFixed(2) + ' MB）'
+        : '未选封面时，包内会放「封面说明.txt」提示你手动制作/上传';
+    });
     $('btnReviseSend').addEventListener('click', applyRevision);
     $('btnReviseUndo').addEventListener('click', undoRevision);
     $('f-reviseInstruction').addEventListener('keydown', e => {

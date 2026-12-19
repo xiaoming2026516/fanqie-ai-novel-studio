@@ -219,6 +219,15 @@ input[type=checkbox]{accent-color:var(--brand);width:16px;height:16px}
 .kv b{font-weight:500}
 .info-preview{white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:12px;color:var(--ink-2);margin:10px 0 0;line-height:1.8}
 
+/* 投稿包 */
+.pack-card{border-color:#b7d8c5;background:linear-gradient(180deg,#fbfffc,#fffdf8)}
+.pack-head h3{display:flex;align-items:center;gap:8px}
+.pack-badge{background:var(--accent);color:#fff;font-size:11px;font-weight:600;padding:2px 9px;border-radius:20px}
+.pack-desc{margin:8px 0 0;font-size:13px;color:var(--ink-2);line-height:1.7}
+.pack-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:14px}
+.pack-row input[type=file]{max-width:260px;padding:6px 8px;font-size:12px}
+.pack-hint{font-size:12px;color:var(--ink-3)}
+
 /* rules */
 .rule-block{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;margin-bottom:16px;box-shadow:var(--shadow)}
 .rule-block h3{margin:0 0 10px;font-size:16px;color:var(--brand)}

@@ -287,7 +287,25 @@
           <div class="head-actions">
             <button class="btn ghost" id="btnCopyChapter">复制本章</button>
             <button class="btn ghost" id="btnExportInfo">复制投稿信息卡</button>
+            <button class="btn accent" id="btnExportPack">一键打包投稿包</button>
             <button class="btn primary" id="btnExportBook">导出全书 TXT</button>
+          </div>
+        </div>
+
+        <div class="card pack-card">
+          <div class="pack-head">
+            <div>
+              <h3>一键打包投稿包 <span class="pack-badge">推荐</span></h3>
+              <p class="pack-desc">自动整理成可直接照着投稿的文件夹：投稿清单 + 标签方案 + 逐章正文 + 全书正文 + 简介，一个 ZIP 全部打包。你在作家后台按清单复制粘贴即可。</p>
+            </div>
+          </div>
+          <div class="pack-row">
+            <label class="mini-field">封面图（可选，&lt;5MB） <input type="file" id="packCover" accept="image/*"></label>
+            <span class="pack-hint" id="packCoverHint">未选封面时，包内会放「封面说明.txt」提示你手动制作/上传</span>
+          </div>
+          <div class="pack-row">
+            <button class="btn accent" id="btnExportPack2">生成投稿包 ZIP</button>
+            <span class="pack-hint">纯本地生成，不上传任何数据；封面仅限 JPG/PNG 且小于 5MB 才会打进包里</span>
           </div>
         </div>
 
@@ -402,6 +420,7 @@
 <div id="toast" class="toast hidden"></div>
 <div id="loading" class="loading hidden"><div class="spinner"></div><span id="loadingText">正在生成……</span></div>
 
+<script src="zip.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
