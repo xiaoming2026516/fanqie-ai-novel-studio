@@ -1,0 +1,936 @@
+/* 番茄 AI 小说工坊 — 纯前端应用 */
+(function () {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const STORE_KEY = 'fanqie_novel_studio_v1';
+
+  const GENRES = {
+    '男频长篇': ['都市高武', '都市脑洞', '都市日常', '都市种田', '都市修真', '悬疑脑洞', '悬疑灵异', '抗战谍战', '历史脑洞', '历史古代', '东方仙侠', '玄幻脑洞', '科幻末世', '动漫衍生', '游戏体育'],
+    '女频长篇': ['豪门总裁', '现言脑洞', '职场婚恋', '青春甜宠', '古言脑洞', '古风世情', '宫斗宅斗', '女频悬疑', '年代', '种田', '快穿', '玄幻言情', '星光璀璨', '民国言情'],
+    '短故事': ['男频脑洞', '女频脑洞', '悬疑惊悚', '玄幻仙侠', '青春虐恋', '古言虐恋', '历史古代', '都市日常', '宫斗宅斗', '现言甜宠', '古言甜宠', '民国旧影', '年代', '女性成长', '家庭世情', '现实成长']
+  };
+
+  const AI_WORDS = ['仿佛', '似乎', '不禁', '缓缓', '微微', '不由得', '深吸一口气', '眼神一凛', '嘴角勾起', '空气仿佛凝固', '一系列', '综上所述', '值得注意的是'];
+
+  const defaultSettings = {
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    apiKey: '',
+    temperature: 0.85,
+    stream: true
+  };
+
+  function uid() { return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+
+  function newProject() {
+    return {
+      id: uid(),
+      title: '', channel: '男频长篇', genre: GENRES['男频长篇'][0],
+      hook: '', gold: '', hero: '', villain: '', style: '快节奏爽文', pov: '第三人称',
+      targetWords: 150000, planChapters: 50, taboos: '',
+      synopsis: '', outline: '', chapters: [], activeChapterId: null,
+      createdAt: Date.now(), updatedAt: Date.now()
+    };
+  }
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (raw) {
+        const s = JSON.parse(raw);
+        if (s && Array.isArray(s.projects) && s.projects.length) {
+          return {
+            settings: Object.assign({}, defaultSettings, s.settings || {}),
+            projects: s.projects,
+            activeId: s.activeId || s.projects[0].id
+          };
+        }
+      }
+    } catch (e) { console.warn('读取本地数据失败', e); }
+    const p = newProject();
+    return { settings: Object.assign({}, defaultSettings), projects: [p], activeId: p.id };
+  }
+
+  let state = loadState();
+  let saveTimer = null;
+  let busy = false;
+
+  function saveState() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+      catch (e) { toast('本地存储写入失败：' + e.message, true); }
+    }, 120);
+  }
+
+  function project() {
+    return state.projects.find(p => p.id === state.activeId) || state.projects[0];
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function countWords(text) { return String(text || '').replace(/\s/g, '').length; }
+
+  function toast(msg, bad) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.style.background = bad ? '#a83524' : '#2b2723';
+    el.classList.remove('hidden');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.add('hidden'), 3200);
+  }
+
+  function showLoading(text, inline) {
+    $('loadingText').textContent = text;
+    $('loading').classList.toggle('inline', !!inline);
+    $('loading').classList.remove('hidden');
+  }
+  function hideLoading() { $('loading').classList.add('hidden'); }
+
+  function assertReady() {
+    const s = state.settings;
+    if (!s.apiKey && location.port !== '8787') {
+      toast('请先在「API 设置」中填写 API Key', true);
+      $('btnSettings').click();
+      return false;
+    }
+    return true;
+  }
+
+  /* ---------- LLM 调用 ---------- */
+  async function callLLM(system, user, options) {
+    options = options || {};
+    const s = state.settings;
+    const useProxy = location.port === '8787';
+    const url = useProxy
+      ? '/api/chat'
+      : String(s.baseUrl || '').replace(/\/$/, '') + '/chat/completions';
+    const headers = { 'Content-Type': 'application/json' };
+    if (useProxy) {
+      headers['x-api-key'] = s.apiKey || '';
+      headers['x-base-url'] = s.baseUrl || '';
+    } else {
+      headers['Authorization'] = 'Bearer ' + (s.apiKey || '');
+    }
+    const body = {
+      model: s.model,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+      temperature: options.temperature == null ? s.temperature : options.temperature,
+      stream: !!(s.stream && options.onChunk)
+    };
+    if (options.maxTokens) body.max_tokens = options.maxTokens;
+
+    const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    if (!res.ok) {
+      let detail = '';
+      try { detail = (await res.text()).slice(0, 400); } catch (e) { }
+      throw new Error('接口返回 ' + res.status + '：' + detail);
+    }
+    if (!body.stream) {
+      const data = await res.json();
+      return (data.choices && data.choices[0] && data.choices[0].message.content) || '';
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '', full = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t.startsWith('data:')) continue;
+        const payload = t.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const j = JSON.parse(payload);
+          const delta = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
+          if (delta) { full += delta; options.onChunk(delta); }
+        } catch (e) { /* 忽略不完整分片 */ }
+      }
+    }
+    return full;
+  }
+
+  function parseJsonArray(text) {
+    let t = String(text || '').trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+    const a = t.indexOf('['), b = t.lastIndexOf(']');
+    if (a < 0 || b <= a) throw new Error('模型未返回有效的章节列表，请重试');
+    return JSON.parse(t.slice(a, b + 1));
+  }
+
+  /* ---------- 提示词 ---------- */
+  function baseSystem(p) {
+    return [
+      '你是资深中文网文编辑与签约作者，熟悉番茄小说平台的读者偏好与签约评估标准。',
+      '只输出可直接使用的成品文字，不输出解释、批注、免责声明或任何元话语。',
+      '',
+      '平台红线（严格遵守）：',
+      '- 拒绝粗制滥造、机械扩写、重复堆砌、空洞水文、提纲式复述、剧情流水账。',
+      '- 拒绝词藻堆砌、句式呆板、模板化拼接；文字要有画面感、代入感与质感。',
+      '- 情节逻辑自洽，人物动机明确，前后不矛盾，不烂尾。',
+      '- 原创，不套用已有作品的人物设定与核心剧情。',
+      '- 正文中不出现「楔子/前言/序言/导言」等章节，不出现创作说明。',
+      '',
+      '【作品档案】',
+      '频道：' + p.channel,
+      '分类：' + p.genre,
+      '书名：' + (p.title || '（待定）'),
+      '一句话卖点：' + (p.hook || '（未定）'),
+      '核心设定/金手指：' + (p.gold || '（未定）'),
+      '主角人设：' + (p.hero || '（未定）'),
+      '反派与冲突：' + (p.villain || '（未定）'),
+      '文风：' + p.style + '；视角：' + p.pov,
+      '禁忌：' + (p.taboos || '无')
+    ].join('\n');
+  }
+
+  function channelGuide(p) {
+    if (p.channel === '短故事') {
+      return '\n【短故事专项要求】单篇完结；第一句就进入事件，导语承载人物、冲突与情绪；高冲突仪式感场景切入；靠常识、规则、凭证完成「及时的道德反击」；不要长铺垫，不要楔子；结尾完整、善恶有报。';
+    }
+    if (p.channel.indexOf('女频') === 0) {
+      return '\n【女频趋势】情绪优先，三章内完成第一次打脸；女主有自我驱动力而非恋爱脑；善用身份反差、马甲、追妻火葬场；每 3 章一个小高潮；避免流水线真假千金与无脑甜宠。';
+    }
+    return '\n【男频趋势】三章内出现第一个爽点；开局困境 → 金手指 → 打脸 → 身份反差；每 3 章一个小高潮、每 10 章一个大高潮；专业流要写真实可信的细节；避免纯打脸套路与无敌流堆砌。';
+  }
+
+  async function genTitles() {
+    if (!assertReady()) return;
+    const p = project();
+    setBusy(true); showLoading('正在构思书名……');
+    try {
+      const out = await callLLM(baseSystem(p) + channelGuide(p),
+        '请给出 10 个书名候选，每行一个，不要编号和解释。要求：20 字以内，含核心类型词，有冲突感或反差感，避免生僻字，避免与知名作品重名。');
+      $('titleText').textContent = out;
+      $('titleCard').hidden = false;
+      p.titleOptions = out;
+      saveState();
+      toast('书名候选已生成');
+    } catch (e) { toast('生成失败：' + e.message, true); }
+    finally { setBusy(false); hideLoading(); }
+  }
+
+  async function genSynopsis() {
+    if (!assertReady()) return;
+    const p = project();
+    setBusy(true); showLoading('正在撰写简介……');
+    try {
+      const out = await callLLM(baseSystem(p) + channelGuide(p), [
+        '请写 3 个版本的简介，每版不超过 200 字。',
+        '格式严格如下：',
+        '【版本一 · 悬念型】',
+        '正文',
+        '【版本二 · 情绪型】',
+        '正文',
+        '【版本三 · 爽点型】',
+        '正文',
+        '每个版本都要包含：主角身份与处境、最吸引人的核心冲突或爽点、一句戛然而止的钩子。',
+        '不要写成情节流水账，不要剧透结局，不要任何说明文字。'
+      ].join('\n'));
+      $('synopsisText').textContent = out;
+      $('synopsisCard').hidden = false;
+      p.synopsis = out;
+      saveState();
+      renderExport();
+      toast('简介已生成并保存');
+    } catch (e) { toast('生成失败：' + e.message, true); }
+    finally { setBusy(false); hideLoading(); }
+  }
+
+  async function genOutline() {
+    if (!assertReady()) return;
+    const p = project();
+    setBusy(true); showLoading('正在搭建故事主线……');
+    try {
+      const out = await callLLM(baseSystem(p) + channelGuide(p), [
+        '请基于作品档案输出故事大纲，严格按以下六个小节，使用 Markdown 二级标题：',
+        '## 核心卖点',
+        '一句话，25 字内。',
+        '## 主线梗概',
+        '400—600 字，写清起因、转折、高潮与结局。',
+        '## 爽点分布',
+        '按开篇/中段/后段列出至少 8 个具体爽点，每个一句话，要具体到事件而非形容词。',
+        '## 人物弧光',
+        '主角与反派各自的动机、变化与结局。',
+        '## 开篇三章设计',
+        '每章写清：核心事件、第一个爽点出现的位置、章末钩子。',
+        '## 风险提示',
+        '列出本设定可能存在的同质化、逻辑或合规风险 2—3 条。'
+      ].join('\n'), { maxTokens: 3000 });
+      $('f-outline').value = out;
+      p.outline = out;
+      saveState();
+      toast('故事大纲已生成');
+    } catch (e) { toast('生成失败：' + e.message, true); }
+    finally { setBusy(false); hideLoading(); }
+  }
+
+  async function genChapters() {
+    if (!assertReady()) return;
+    const p = project();
+    if (!p.outline.trim()) { toast('请先生成或填写故事大纲', true); return; }
+    const n = Math.max(3, Math.min(200, Number(p.planChapters) || 30));
+    const per = Math.max(1000, Math.min(6000, Math.round((Number(p.targetWords) || n * 2500) / n / 100) * 100));
+    setBusy(true); showLoading('正在拆分 ' + n + ' 章……');
+    try {
+      const out = await callLLM(baseSystem(p) + channelGuide(p), [
+        '依据下面的故事大纲，输出 ' + n + ' 章的分章规划。',
+        '只输出一个 JSON 数组，不要代码块标记，不要任何解释文字。数组中每个对象格式：',
+        '{"title":"第1章 章节名","words":' + per + ',"conflict":"本章核心冲突","payoff":"本章爽点","hook":"章末钩子"}',
+        '要求：标题统一用「第X章 章节名」；第 3 章内必须出现第一个爽点；每 3 章一个小高潮；每章冲突具体、钩子留悬念；不要楔子和前言。',
+        '',
+        '【故事大纲】',
+        p.outline.slice(0, 8000)
+      ].join('\n'), { maxTokens: 6000 });
+      const arr = parseJsonArray(out);
+      p.chapters = arr.slice(0, n).map((c, i) => ({
+        id: uid(),
+        title: String(c.title || ('第' + (i + 1) + '章')).trim(),
+        words: Math.max(1000, Number(c.words) || per),
+        conflict: String(c.conflict || ''),
+        payoff: String(c.payoff || ''),
+        hook: String(c.hook || ''),
+        content: ''
+      }));
+      p.activeChapterId = p.chapters[0] ? p.chapters[0].id : null;
+      saveState();
+      renderOutline(); renderWrite(); renderExport(); renderProjects();
+      toast('已生成 ' + p.chapters.length + ' 章规划');
+    } catch (e) { toast('生成失败：' + e.message, true); }
+    finally { setBusy(false); hideLoading(); }
+  }
+
+  function recentContext(p, index) {
+    const start = Math.max(0, index - 3);
+    return p.chapters.slice(start, index).map((c, i) => {
+      return '第' + (start + i + 1) + '章《' + c.title + '》：' +
+        (c.conflict || '') + ' 爽点：' + (c.payoff || '') + ' 钩子：' + (c.hook || '') +
+        (c.content ? ' 已写正文摘要：' + c.content.slice(0, 180) : '（尚未写正文）');
+    }).join('\n') || '（这是第一章，暂无前文）';
+  }
+
+  async function genChapter(index, quiet) {
+    if (!assertReady()) return false;
+    const p = project();
+    const c = p.chapters[index];
+    if (!c) { toast('请先生成分章规划', true); return false; }
+    const target = Math.max(1000, Number(c.words) || 2500);
+    const system = baseSystem(p) + channelGuide(p) + '\n你现在的任务：直接写出这一章的完整正文。';
+    const user = [
+      '【本章信息】',
+      '章节：' + c.title,
+      '目标字数：约 ' + target + ' 个中文字符，不得少于 1000 字。',
+      '核心冲突：' + (c.conflict || '按大纲自行设计'),
+      '本章爽点：' + (c.payoff || '按大纲自行设计'),
+      '章末钩子：' + (c.hook || '留一个悬念'),
+      '',
+      '【前文脉络】',
+      recentContext(p, index),
+      '',
+      '【全局大纲（节选）】',
+      (p.outline || '无').slice(0, 3000),
+      '',
+      '【写作硬要求】',
+      '1. 开篇直接进入事件，不要任何铺垫式总结，不要「楔子」。',
+      '2. 必须有具体场景、动作、对话与心理，禁止用概述句复述剧情。',
+      '3. 台词符合人物身份，避免所有角色一个腔调。',
+      '4. 爽点自然落地，不要靠旁白宣告「他很爽」。',
+      '5. 章末用一句悬念收尾，不要总结全章。',
+      '6. 句式长短交错，避免「仿佛/似乎/不禁/缓缓/微微/深吸一口气」等高频词堆叠。',
+      '7. 只输出正文，不要标题、序号或任何说明。'
+    ].join('\n');
+
+    if (!quiet) {
+      setBusy(true);
+      showLoading('正在写「' + c.title + '」……', true);
+      $('f-content').value = '';
+    }
+    try {
+      let full = '';
+      const out = await callLLM(system, user, {
+        maxTokens: Math.min(8000, Math.round(target * 2.2)),
+        onChunk: quiet ? null : (d) => {
+          full += d;
+          $('f-content').value = full;
+          $('wordCount').textContent = '（' + countWords(full) + ' 字）';
+          $('f-content').scrollTop = $('f-content').scrollHeight;
+        }
+      });
+      c.content = (out || full).trim();
+      saveState();
+      renderCheckBar(); renderExport(); renderProjects();
+      if (!quiet) toast('本章已生成，请通读改写');
+      return true;
+    } catch (e) {
+      if (!quiet) {
+        $('f-content').value = c.content || '';
+        toast('生成失败：' + e.message, true);
+      }
+      return false;
+    } finally { if (!quiet) { setBusy(false); hideLoading(); } }
+  }
+
+  async function polishChapter() {
+    if (!assertReady()) return;
+    const p = project(); const c = currentChapter(p);
+    if (!c || !c.content.trim()) { toast('当前章节还没有正文', true); return; }
+    setBusy(true); showLoading('正在精修……', true);
+    const original = c.content;
+    try {
+      let full = '';
+      const out = await callLLM(
+        baseSystem(p) + '\n你现在的任务：对章节做「去 AI 味」精修，保留剧情与人物不变。',
+        [
+          '精修要求：',
+          '1. 删除重复表达、空泛抒情与解释性旁白。',
+          '2. 把概述句改写成具体场景、动作与对话。',
+          '3. 句式长短交错，减少「仿佛/似乎/不禁/缓缓/微微/深吸一口气/嘴角勾起」等高频词。',
+          '4. 强化人物动机与逻辑连贯，修正前后矛盾。',
+          '5. 保留章末钩子，字数不少于原文。',
+          '只输出精修后的完整正文，不要批注。',
+          '',
+          '【原文】',
+          original.slice(0, 12000)
+        ].join('\n'),
+        {
+          maxTokens: 8000,
+          onChunk: (d) => {
+            full += d;
+            $('f-content').value = full;
+            $('wordCount').textContent = '（' + countWords(full) + ' 字）';
+          }
+        }
+      );
+      c.content = (out || full).trim();
+      $('f-content').value = c.content;
+      saveState(); renderCheckBar(); renderExport();
+      toast('精修完成');
+    } catch (e) { toast('精修失败：' + e.message, true); $('f-content').value = original; }
+    finally { setBusy(false); hideLoading(); }
+  }
+
+  async function continueChapter() {
+    if (!assertReady()) return;
+    const p = project(); const c = currentChapter(p);
+    if (!c) { toast('请先选择章节', true); return; }
+    setBusy(true); showLoading('正在续写……', true);
+    const prev = c.content;
+    try {
+      let full = '';
+      const out = await callLLM(baseSystem(p) + channelGuide(p) + '\n你现在的任务：续写本章正文。', [
+        '【本章设定】',
+        '章节：' + c.title,
+        '冲突：' + (c.conflict || ''),
+        '爽点：' + (c.payoff || ''),
+        '章末钩子：' + (c.hook || ''),
+        '',
+        '【已写正文结尾】',
+        prev.slice(-2500),
+        '',
+        '请接着写 500 字左右，推进情节而非重复已有内容，最后仍要留下悬念。',
+        '只输出续写部分，不要重复原文，不要任何说明。'
+      ].join('\n'), {
+        maxTokens: 2500,
+        onChunk: (d) => { full += d; }
+      });
+      c.content = prev + '\n' + (out || full).trim();
+      $('f-content').value = c.content;
+      saveState(); renderCheckBar(); renderExport();
+      toast('续写已追加');
+    } catch (e) { toast('续写失败：' + e.message, true); }
+    finally { setBusy(false); hideLoading(); }
+  }
+
+  async function batchGenerate() {
+    if (!assertReady()) return;
+    const p = project();
+    const start = p.chapters.findIndex(c => c.id === p.activeChapterId);
+    if (start < 0) { toast('请先生成分章规划', true); return; }
+    const n = Math.max(1, Math.min(5, Number($('f-batchCount').value) || 1));
+    setBusy(true);
+    for (let i = start; i < Math.min(p.chapters.length, start + n); i++) {
+      p.activeChapterId = p.chapters[i].id;
+      renderWrite();
+      const ok = await genChapter(i, false);
+      if (!ok) break;
+      setBusy(true);
+    }
+    setBusy(false); hideLoading();
+    toast('批量生成结束，请逐章人工改写');
+  }
+
+  function setBusy(v) {
+    busy = v;
+    document.querySelectorAll('.btn, .tab').forEach(b => { b.disabled = v; });
+  }
+
+  /* ---------- 渲染 ---------- */
+  function currentChapter(p) {
+    return p.chapters.find(c => c.id === p.activeChapterId) || p.chapters[0] || null;
+  }
+
+  function renderProjects() {
+    const box = $('projectList');
+    box.innerHTML = state.projects.map(p => {
+      const words = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
+      return '<div class="project-item' + (p.id === state.activeId ? ' active' : '') + '" data-id="' + p.id + '">' +
+        '<div class="pname">' + esc(p.title || '未命名作品') + '</div>' +
+        '<div class="pmeta">' + esc(p.channel) + ' · ' + esc(p.genre) + ' · ' + words.toLocaleString() + ' 字 / ' + p.chapters.length + ' 章</div>' +
+        '</div>';
+    }).join('');
+    box.querySelectorAll('.project-item').forEach(el => {
+      el.addEventListener('click', () => {
+        if (busy) return;
+        state.activeId = el.dataset.id;
+        saveState(); renderAll();
+      });
+    });
+    const total = state.projects.reduce((n, p) => n + p.chapters.reduce((m, c) => m + countWords(c.content), 0), 0);
+    $('sideStats').innerHTML = '共 ' + state.projects.length + ' 部作品 · ' + total.toLocaleString() + ' 字';
+  }
+
+  const SETUP_FIELDS = {
+    'f-title': 'title', 'f-hook': 'hook', 'f-gold': 'gold', 'f-hero': 'hero',
+    'f-villain': 'villain', 'f-taboos': 'taboos', 'f-outline': 'outline',
+    'f-channel': 'channel', 'f-genre': 'genre', 'f-style': 'style', 'f-pov': 'pov',
+    'f-target': 'targetWords', 'f-chapters': 'planChapters'
+  };
+
+  function renderSetup() {
+    const p = project();
+    Object.keys(SETUP_FIELDS).forEach(id => {
+      const el = $(id);
+      if (el) el.value = p[SETUP_FIELDS[id]] == null ? '' : p[SETUP_FIELDS[id]];
+    });
+    fillGenres(p.channel, p.genre);
+    $('synopsisCard').hidden = !p.synopsis;
+    $('synopsisText').textContent = p.synopsis || '';
+    $('titleCard').hidden = !p.titleOptions;
+    $('titleText').textContent = p.titleOptions || '';
+  }
+
+  function fillGenres(channel, selected) {
+    const sel = $('f-genre');
+    const list = GENRES[channel] || GENRES['男频长篇'];
+    sel.innerHTML = list.map(g => '<option value="' + esc(g) + '">' + esc(g) + '</option>').join('');
+    if (list.indexOf(selected) >= 0) sel.value = selected;
+  }
+
+  function renderOutline() {
+    const p = project();
+    $('f-outline').value = p.outline || '';
+    $('chapterCount').textContent = '（' + p.chapters.length + ' 章）';
+    $('chapterPlan').innerHTML = p.chapters.map((c, i) =>
+      '<div class="chapter-row" data-id="' + c.id + '">' +
+      '<div class="num">第 ' + (i + 1) + ' 章</div>' +
+      '<input type="text" class="c-title" value="' + esc(c.title) + '" placeholder="章节标题">' +
+      '<input type="number" class="c-words" value="' + (c.words || 2500) + '" min="1000">' +
+      '<textarea class="c-conflict" rows="2" placeholder="核心冲突">' + esc(c.conflict) + '</textarea>' +
+      '<textarea class="c-hook" rows="2" placeholder="章末钩子">' + esc(c.hook) + '</textarea>' +
+      '<button class="del" title="删除本章">×</button>' +
+      '</div>'
+    ).join('') || '<div class="notice info">还没有分章。先写故事大纲，再点击「生成分章规划」。</div>';
+
+    $('chapterPlan').querySelectorAll('.chapter-row').forEach(row => {
+      const c = p.chapters.find(x => x.id === row.dataset.id);
+      const bind = (cls, key) => {
+        row.querySelector('.' + cls).addEventListener('input', e => {
+          c[key] = cls === 'c-words' ? Number(e.target.value) : e.target.value;
+          p.updatedAt = Date.now(); saveState(); renderWrite();
+        });
+      };
+      bind('c-title', 'title'); bind('c-words', 'words'); bind('c-conflict', 'conflict'); bind('c-hook', 'hook');
+      row.querySelector('.del').addEventListener('click', () => {
+        if (busy) return;
+        p.chapters = p.chapters.filter(x => x.id !== c.id);
+        if (p.activeChapterId === c.id) p.activeChapterId = p.chapters[0] ? p.chapters[0].id : null;
+        saveState(); renderOutline(); renderWrite(); renderExport(); renderProjects();
+      });
+    });
+  }
+
+  function renderWrite() {
+    const p = project();
+    const sel = $('writeChapterSelect');
+    sel.innerHTML = p.chapters.map((c, i) =>
+      '<option value="' + c.id + '">' + esc(c.title || ('第' + (i + 1) + '章')) + (c.content ? ' ✓' : '') + '</option>'
+    ).join('') || '<option value="">（暂无章节）</option>';
+    const c = currentChapter(p);
+    if (!c) {
+      $('writeMeta').textContent = '请先到「大纲分章」生成章节。';
+      $('f-chapterTitle').value = ''; $('f-chapterOutline').value = ''; $('f-content').value = '';
+      $('wordCount').textContent = ''; $('checkBar').innerHTML = '';
+      sel.value = '';
+      return;
+    }
+    sel.value = c.id;
+    $('f-chapterTitle').value = c.title;
+    $('f-chapterOutline').value = [c.conflict && ('冲突：' + c.conflict), c.payoff && ('爽点：' + c.payoff), c.hook && ('钩子：' + c.hook)].filter(Boolean).join('\n');
+    $('f-content').value = c.content || '';
+    $('f-chapterWords').value = c.words || 2500;
+    $('writeMeta').textContent = '共 ' + p.chapters.length + ' 章 · 当前第 ' + (p.chapters.indexOf(c) + 1) + ' 章 · ' + esc(p.genre);
+    $('wordCount').textContent = '（' + countWords(c.content) + ' 字）';
+    renderCheckBar();
+  }
+
+  function renderCheckBar() {
+    const p = project(); const c = currentChapter(p);
+    if (!c) { $('checkBar').innerHTML = ''; return; }
+    const n = countWords(c.content);
+    const dup = duplicateSentences(c.content);
+    const dense = aiDensity(c.content);
+    $('checkBar').innerHTML =
+      '<span class="tag ' + (n >= 1000 ? 'ok' : 'bad') + '">单章字数 ' + n + '（下限 1000）</span>' +
+      '<span class="tag ' + (dup === 0 ? 'ok' : 'bad') + '">重复句 ' + dup + ' 处</span>' +
+      '<span class="tag ' + (dense < 4 ? 'ok' : 'bad') + '">AI 高频词 ' + dense + ' 处/千字</span>' +
+      '<span class="tag">' + esc(c.hook ? '已设章末钩子' : '未设章末钩子') + '</span>';
+  }
+
+  function duplicateSentences(text) {
+    const parts = String(text || '').split(/[。！？!?\n]+/).map(s => s.trim()).filter(s => s.length >= 10);
+    const seen = {}; let n = 0;
+    parts.forEach(s => { seen[s] = (seen[s] || 0) + 1; });
+    Object.values(seen).forEach(v => { if (v > 1) n += v - 1; });
+    return n;
+  }
+
+  function aiDensity(text) {
+    const n = countWords(text);
+    if (!n) return 0;
+    let hits = 0;
+    AI_WORDS.forEach(w => { hits += (String(text).split(w).length - 1); });
+    return Math.round(hits / n * 1000);
+  }
+
+  function infoCard(p) {
+    const total = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
+    const path = p.channel === '短故事'
+      ? '作家专区 → 作品管理 → 短故事 → 新建短故事；或邮件内投 fanqiexiaoshuoduangushi@bytedance.com'
+      : '作家专区 → 作品管理 → 创建新书（电脑端）/ 番茄作家助手 App → 作品 → 新书';
+    return [
+      '书名：' + (p.title || '（待定）'),
+      '频道 / 分类：' + p.channel + ' / ' + p.genre,
+      '一句话卖点：' + (p.hook || '（待定）'),
+      '简介：' + (p.synopsis || '（待生成）').replace(/\n+/g, ' / '),
+      '当前字数：' + total.toLocaleString() + ' 字（章节 ' + p.chapters.length + '）',
+      '投稿路径：' + path,
+      '合规提醒：AI 初稿必须经你亲自改写；核心创意、人物与文字需原创，禁止批量量产低质内容。'
+    ].join('\n');
+  }
+
+  function renderExport() {
+    const p = project();
+    $('infoPreview').textContent = infoCard(p);
+    const total = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
+    const badChapters = p.chapters.filter(c => countWords(c.content) > 0 && countWords(c.content) < 1000).length;
+    const emptyChapters = p.chapters.filter(c => !c.content.trim()).length;
+    const checks = [
+      { ok: !!p.title, text: '书名已填写' },
+      { ok: (p.synopsis || '').length >= 50, text: '简介已准备（50 字以上）' },
+      { ok: p.chapters.length > 0, text: '已完成分章规划（' + p.chapters.length + ' 章）' },
+      { ok: emptyChapters === 0, text: '所有章节都有正文' + (emptyChapters ? '（还差 ' + emptyChapters + ' 章）' : '') },
+      { ok: badChapters === 0, text: '每章正文 ≥ 1000 字' + (badChapters ? '（' + badChapters + ' 章不足）' : '') },
+      { ok: p.chapters.every(c => /^第\d+章/.test(c.title)), text: '章节标题符合「第X章 标题」格式' },
+      { ok: duplicateSentences(p.chapters.map(c => c.content).join('\n')) === 0, text: '无明显重复段落或机械扩写' },
+      { ok: aiDensity(p.chapters.map(c => c.content).join('\n')) < 4, text: 'AI 高频词密度正常（< 4 处/千字）' },
+      { status: p.channel === '短故事' ? (total >= 6000 ? 'ok' : 'todo') : (total >= 150000 ? 'ok' : 'todo'),
+        text: p.channel === '短故事' ? '短故事字数 ≥ 6000（当前 ' + total.toLocaleString() + '）' : '完本签约字数 ≥ 15 万（当前 ' + total.toLocaleString() + '）' }
+    ];
+    $('selfCheck').innerHTML = checks.map(c => {
+      const cls = c.status === 'todo' ? '' : (c.ok ? 'ok' : 'bad');
+      return '<div class="check-item ' + cls + '"><span class="dot"></span><span>' + esc(c.text) + '</span></div>';
+    }).join('');
+  }
+
+  function renderRules() {
+    $('rulesContent').innerHTML = [
+      '<div class="rule-block"><h3>一、先说清楚：不能自动投稿，也不该纯 AI 量产</h3>',
+      '<p>番茄小说<strong>没有公开投稿 API</strong>，本工具只负责生成与导出稿件，发布必须在作家后台或作家助手手动完成。</p>',
+      '<p>平台明令禁止「AI 粗制滥造」：滥用 AI 批量生成、拼凑、严重缺乏原创性的内容，会被拒签、减少分发、下架整改，情节严重可<strong>永久封禁账号</strong>。2026 年 10 月单月拒签低质书 11 万本、处置 1.5 万本。</p>',
+      '<p>正确用法：把 AI 当灵感与初稿助手 → 你重写核心情节、人物与文字 → 人工通读修改后再投稿。</p></div>',
+
+      '<div class="rule-block"><h3>二、投稿与签约门槛（2026 年末）</h3>',
+      '<table class="mini"><tr><th>模式</th><th>谁可新建</th><th>字数门槛</th><th>审核</th></tr>' +
+      '<tr><td>连载签约</td><td>Lv.2 及以上</td><td>2 万字起，2/5/8 万字各 1 次机会</td><td>单章审核</td></tr>' +
+      '<tr><td>完本签约</td><td>所有等级</td><td>完本且 15 万或 30 万字（按主分类）</td><td>整书一次性审核</td></tr>' +
+      '<tr><td>半连载签约</td><td>所有等级</td><td>30 万字</td><td>安全审核 + 质量评估</td></tr></table>',
+      '<p>2026-10-12 起，Lv.0 / Lv.1 作者新建作品<strong>只能选完本或半连载</strong>。每部作品 3 次签约机会，质量评估不通过仅 2 次修改重提机会。未签约作品无推荐、无打赏、无稿费。</p>',
+      '<p>作者信息一般 24 小时内审核；签约前须在作家助手 App 完成实名认证。单章正文至少 1000 字才能发布。</p></div>',
+
+      '<div class="rule-block"><h3>三、怎么赚钱（现实预期）</h3>',
+      '<ul>',
+      '<li><strong>广告听读分成</strong>是主要收入：读者免费阅读/听书时看广告，平台按合同比例分成（常见约五五，以合同为准）。没有统一「每千字多少钱」。</li>',
+      '<li><strong>打赏</strong>：扣除运营商渠道费后作者拿 70%。</li>',
+      '<li><strong>全勤奖</strong>（2026-10 新规）：仅连载签约；当月听读分成 ≥ 500 元 + 月更 15 万/20 万字；第 3 个月起优质全勤要求每日更新、月更 20 万字、分成 ≥ 1500 元，奖金上限 8000 元。</li>',
+      '<li><strong>短故事</strong>是新人友好通道：6000—80000 字单篇完结；「千字万金」第五期分成 10:0，超短 80—500+ 元/千字、中短 100—700+ 元/千字（当期公告为准）。</li>',
+      '<li>稿费每月第二个周四 24 点前发放，满 100 元可提现；2026 年 5 月起提现需人脸识别。</li>',
+      '<li>现实预期：多数新人月入几百到一两千元，头部月入过万但占比很低。<strong>不要把本工具当作稳定收入保证。</strong></li>',
+      '</ul></div>',
+
+      '<div class="rule-block"><h3>四、质量红线：签约评估会看什么</h3>',
+      '<p>不予签约的四类低质：<strong>AI 粗制滥造、格式混乱、结构失常、空洞水文</strong>。具体包括重复堆砌、机械扩写、提纲式写文、句式呆板、词藻堆砌、剧情逻辑混乱、烂尾。</p>',
+      '<p>优质内容五维：精彩的故事内容、独特的创新创意、深刻的作品立意、流畅的文字表达、良好的发展潜力。开篇要快速进主线，人物动机明确，三观正向。</p>',
+      '<p>发文额度（2026-10-20 起）：Lv.0–Lv.1 每天最多更新 2 部长篇、单部每天少于 2 万字；Lv.2–Lv.3 每天 3 部、单部少于 3 万字。签约作品连续断更超 15 天会失去全部福利。</p></div>',
+
+      '<div class="rule-block"><h3>五、题材风向（2026 年 12 月公开榜单与编辑课堂）</h3>',
+      '<h4>男频相对安全方向</h4>',
+      '<div><span class="pill hot">都市高武</span><span class="pill hot">都市脑洞</span><span class="pill hot">悬疑脑洞</span><span class="pill hot">历史脑洞</span><span class="pill hot">抗战谍战</span><span class="pill">都市种田</span><span class="pill">都市日常</span><span class="pill">科幻末世</span><span class="pill">动漫衍生</span></div>',
+      '<p>升温标签：金手指、穿越、高武、修仙、系统、多女主、开局。职业流（法医、律师、文物修复师、入殓师等）用专业细节做「降维打击」是新增风口。</p>',
+      '<h4>女频相对安全方向</h4>',
+      '<div><span class="pill hot">无 CP 大女主</span><span class="pill hot">职场婚恋</span><span class="pill hot">古言脑洞</span><span class="pill hot">古风世情</span><span class="pill hot">女频悬疑</span><span class="pill">豪门总裁</span><span class="pill">现言脑洞</span><span class="pill">年代/种田</span><span class="pill">玄幻言情</span></div>',
+      '<p>趋势：情绪优先、女性成长、身份反差、马甲+萌宝+先婚后爱。避免流水线真假千金、无脑甜宠。</p>',
+      '<h4>新人不建议碰</h4>',
+      '<div><span class="pill cold">传统玄幻</span><span class="pill cold">传统灵异</span><span class="pill cold">西方奇幻</span><span class="pill cold">历史古代</span><span class="pill cold">战神赘婿</span><span class="pill cold">纯装逼打脸</span></div>',
+      '<h4>短故事十四类重点品类</h4>',
+      '<div>' + ['男频脑洞', '女频脑洞', '悬疑惊悚', '玄幻仙侠', '青春虐恋', '古言虐恋', '历史古代', '都市日常', '宫斗宅斗', '现言甜宠', '古言甜宠', '民国旧影', '年代', '女性成长'].map(x => '<span class="pill">' + x + '</span>').join('') + '</div>',
+      '<p>短故事公式：第一句进事件；高冲突场景切入；章末悬念；及时道德反击；结尾完整。新人建议先用短故事验证题材，再开长篇。</p></div>',
+
+      '<div class="rule-block"><h3>六、官方来源</h3>',
+      '<ul>',
+      '<li><a href="https://fanqienovel.com/writer/zone/article/7695623157880733758" target="_blank">签约模式调整通知（2026-10-12）</a></li>',
+      '<li><a href="https://fanqienovel.com/writer/zone/article/7682324588209913881" target="_blank">完本签约模式上线通知（2026-09-07）</a></li>',
+      '<li><a href="https://fanqienovel.com/writer/zone/article/7682623843273277464" target="_blank">作品签约标准说明</a></li>',
+      '<li><a href="https://fanqienovel.com/writer/zone/article/7639950766869839897" target="_blank">长篇网文发文规则（第二版）</a></li>',
+      '<li><a href="https://fanqienovel.com/writer/zone/article/7681617764179509273" target="_blank">2026 年福利焕新</a></li>',
+      '<li><a href="https://fanqienovel.com/writer/zone/article/7709405659476803608" target="_blank">低质治理公告（10 月）</a></li>',
+      '<li><a href="https://fanqienovel.com/writer/zone/article/7712372609194672190" target="_blank">短故事「千字万金」第五期</a></li>',
+      '<li><a href="https://fanqienovel.com/writer/zone/article/7616327014571573272" target="_blank">编辑说：榜单新风向</a></li>',
+      '</ul>',
+      '<p style="color:#8c857a;font-size:12px">规则与激励均为当期有效，投稿前请以作家后台最新公告和签约合同为准。本页为信息整理，不构成创作或收益承诺。</p></div>'
+    ].join('');
+  }
+
+  function renderAll() {
+    renderProjects(); renderSetup(); renderOutline(); renderWrite(); renderExport();
+  }
+
+  /* ---------- 导出 ---------- */
+  function download(filename, text) {
+    const blob = new Blob(['\ufeff' + text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportBook() {
+    const p = project();
+    if (!p.chapters.length) { toast('还没有章节可导出', true); return; }
+    const head = [
+      (p.title || '未命名作品'),
+      '简介：' + (p.synopsis || '').replace(/\n+/g, ' '),
+      ''
+    ].join('\n');
+    const body = p.chapters.map(c => c.title + '\n\n' + (c.content || '（未写）')).join('\n\n\n');
+    download((p.title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '.txt', head + body);
+    toast('全书 TXT 已导出');
+  }
+
+  function copyText(text, okMsg) {
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(() => toast(okMsg)).catch(() => fallbackCopy(text, okMsg));
+    } else fallbackCopy(text, okMsg);
+  }
+  function fallbackCopy(text, okMsg) {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); toast(okMsg); } catch (e) { toast('复制失败，请手动选择文本', true); }
+    document.body.removeChild(ta);
+  }
+
+  /* ---------- 设置弹窗 ---------- */
+  function openSettings() {
+    const s = state.settings;
+    $('s-base').value = s.baseUrl; $('s-model').value = s.model; $('s-key').value = s.apiKey;
+    $('s-temp').value = s.temperature; $('s-tempVal').textContent = Number(s.temperature).toFixed(2);
+    $('s-stream').checked = !!s.stream;
+    const match = $('s-preset').querySelectorAll('option');
+    let found = false;
+    match.forEach(o => { if (o.value !== 'custom' && o.value.split('|')[0] === s.baseUrl && o.value.split('|')[1] === s.model) { $('s-preset').value = o.value; found = true; } });
+    if (!found) $('s-preset').value = 'custom';
+    $('testResult').textContent = '';
+    $('modalSettings').classList.remove('hidden');
+  }
+  function closeSettings() { $('modalSettings').classList.add('hidden'); }
+
+  async function testConnection() {
+    $('testResult').textContent = '正在测试……';
+    try {
+      const out = await callLLM('你是一个测试助手。', '只回复两个字：正常', { temperature: 0.1 });
+      $('testResult').textContent = '连接正常：' + String(out).slice(0, 40);
+    } catch (e) {
+      $('testResult').textContent = '连接失败：' + e.message.slice(0, 120);
+    }
+  }
+
+  /* ---------- 事件绑定 ---------- */
+  function bind() {
+    $('tabs').addEventListener('click', e => {
+      const tab = e.target.closest('.tab');
+      if (!tab || busy) return;
+      document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t === tab));
+      document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + tab.dataset.tab));
+      if (tab.dataset.tab === 'export') renderExport();
+      if (tab.dataset.tab === 'rules') renderRules();
+    });
+
+    $('btnRulesTop').addEventListener('click', () => {
+      document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === 'rules'));
+      document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-rules'));
+      renderRules();
+    });
+
+    $('btnNew').addEventListener('click', () => {
+      if (busy) return;
+      const p = newProject();
+      state.projects.unshift(p); state.activeId = p.id;
+      saveState(); renderAll();
+      document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === 'setup'));
+      document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-setup'));
+      toast('已新建作品');
+    });
+
+    $('btnSave').addEventListener('click', () => {
+      localStorage.setItem(STORE_KEY, JSON.stringify(state));
+      toast('已保存到本机浏览器');
+    });
+
+    $('btnImport').addEventListener('click', () => $('fileImport').click());
+    $('fileImport').addEventListener('change', e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(reader.result);
+          const arr = Array.isArray(data) ? data : [data];
+          arr.forEach(p => { if (!p.id) p.id = uid(); if (!p.chapters) p.chapters = []; });
+          state.projects = arr.concat(state.projects);
+          state.activeId = arr[0].id;
+          saveState(); renderAll(); toast('导入成功：' + arr.length + ' 部作品');
+        } catch (err) { toast('导入失败：不是有效的工程 JSON', true); }
+      };
+      reader.readAsText(file, 'utf-8');
+      e.target.value = '';
+    });
+
+    Object.keys(SETUP_FIELDS).forEach(id => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('input', () => {
+        const p = project();
+        let v = el.value;
+        if (id === 'f-target' || id === 'f-chapters') v = Number(v) || 0;
+        p[SETUP_FIELDS[id]] = v;
+        if (id === 'f-channel') {
+          p.genre = GENRES[v][0];
+          fillGenres(v, p.genre);
+        }
+        p.updatedAt = Date.now();
+        saveState(); renderProjects(); renderExport();
+      });
+    });
+
+    $('btnGenTitle').addEventListener('click', genTitles);
+    $('btnGenSynopsis').addEventListener('click', genSynopsis);
+    $('btnGenOutline').addEventListener('click', genOutline);
+    $('btnGenChapters').addEventListener('click', genChapters);
+    $('btnAddChapter').addEventListener('click', () => {
+      const p = project();
+      const i = p.chapters.length + 1;
+      const c = { id: uid(), title: '第' + i + '章 新章节', words: 2500, conflict: '', payoff: '', hook: '', content: '' };
+      p.chapters.push(c); p.activeChapterId = c.id;
+      saveState(); renderOutline(); renderWrite(); renderExport(); renderProjects();
+    });
+
+    $('btnGenChapter').addEventListener('click', () => {
+      const p = project(); const i = p.chapters.findIndex(c => c.id === p.activeChapterId);
+      genChapter(i < 0 ? 0 : i, false);
+    });
+    $('btnBatch').addEventListener('click', batchGenerate);
+    $('btnPolish').addEventListener('click', polishChapter);
+    $('btnContinue').addEventListener('click', continueChapter);
+
+    $('writeChapterSelect').addEventListener('change', e => {
+      const p = project(); p.activeChapterId = e.target.value; saveState(); renderWrite();
+    });
+    $('btnPrevChapter').addEventListener('click', () => {
+      const p = project(); const i = p.chapters.findIndex(c => c.id === p.activeChapterId);
+      if (i > 0) { p.activeChapterId = p.chapters[i - 1].id; saveState(); renderWrite(); }
+    });
+    $('btnNextChapter').addEventListener('click', () => {
+      const p = project(); const i = p.chapters.findIndex(c => c.id === p.activeChapterId);
+      if (i >= 0 && i < p.chapters.length - 1) { p.activeChapterId = p.chapters[i + 1].id; saveState(); renderWrite(); }
+    });
+
+    $('f-chapterTitle').addEventListener('input', e => {
+      const p = project(); const c = currentChapter(p);
+      if (c) { c.title = e.target.value; saveState(); renderProjects(); }
+    });
+    $('f-chapterOutline').addEventListener('input', e => {
+      const p = project(); const c = currentChapter(p);
+      if (!c) return;
+      const lines = e.target.value.split('\n');
+      lines.forEach(line => {
+        if (line.indexOf('冲突：') === 0) c.conflict = line.slice(3);
+        else if (line.indexOf('爽点：') === 0) c.payoff = line.slice(3);
+        else if (line.indexOf('钩子：') === 0) c.hook = line.slice(3);
+      });
+      saveState();
+    });
+    $('f-chapterWords').addEventListener('input', e => {
+      const p = project(); const c = currentChapter(p);
+      if (c) { c.words = Number(e.target.value) || 2500; saveState(); }
+    });
+    $('f-content').addEventListener('input', e => {
+      const p = project(); const c = currentChapter(p);
+      if (c) { c.content = e.target.value; saveState(); renderCheckBar(); renderExport(); renderProjects(); }
+    });
+
+    $('btnExportBook').addEventListener('click', exportBook);
+    $('btnCopyChapter').addEventListener('click', () => {
+      const p = project(); const c = currentChapter(p);
+      if (!c || !c.content) { toast('当前章节没有正文', true); return; }
+      copyText(c.title + '\n\n' + c.content, '本章已复制');
+    });
+    $('btnExportInfo').addEventListener('click', () => copyText(infoCard(project()), '投稿信息卡已复制'));
+    $('copySynopsis').addEventListener('click', () => copyText($('synopsisText').textContent, '简介已复制'));
+    $('copyTitles').addEventListener('click', () => copyText($('titleText').textContent, '书名候选已复制'));
+
+    $('btnSettings').addEventListener('click', openSettings);
+    document.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', closeSettings));
+    $('s-preset').addEventListener('change', e => {
+      if (e.target.value === 'custom') return;
+      const parts = e.target.value.split('|');
+      $('s-base').value = parts[0]; $('s-model').value = parts[1];
+    });
+    $('s-temp').addEventListener('input', e => { $('s-tempVal').textContent = Number(e.target.value).toFixed(2); });
+    $('btnTest').addEventListener('click', testConnection);
+    $('btnSaveSettings').addEventListener('click', () => {
+      state.settings = {
+        baseUrl: $('s-base').value.trim() || defaultSettings.baseUrl,
+        model: $('s-model').value.trim() || defaultSettings.model,
+        apiKey: $('s-key').value.trim(),
+        temperature: Number($('s-temp').value),
+        stream: $('s-stream').checked
+      };
+      localStorage.setItem(STORE_KEY, JSON.stringify(state));
+      closeSettings(); toast('API 设置已保存');
+    });
+
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSettings(); });
+  }
+
+  bind();
+  renderAll();
+  renderRules();
+})();
