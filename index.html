@@ -19,6 +19,7 @@
     <div class="top-actions">
       <button class="btn ghost" id="btnRulesTop">平台规则</button>
       <button class="btn ghost" id="btnImport">导入工程</button>
+      <button class="btn ghost" id="btnExportProject">导出工程</button>
       <button class="btn ghost" id="btnSave">保存</button>
       <button class="btn primary" id="btnSettings">API 设置</button>
       <input type="file" id="fileImport" accept="application/json" hidden>
@@ -43,8 +44,9 @@
         <button class="tab active" data-tab="setup">① 作品设定</button>
         <button class="tab" data-tab="outline">② 大纲分章</button>
         <button class="tab" data-tab="write">③ 正文写作</button>
-        <button class="tab" data-tab="export">④ 投稿导出</button>
-        <button class="tab" data-tab="rules">⑤ 平台规则</button>
+        <button class="tab" data-tab="revise">④ 全文修订</button>
+        <button class="tab" data-tab="export">⑤ 投稿导出</button>
+        <button class="tab" data-tab="rules">⑥ 平台规则</button>
       </nav>
 
       <!-- ① 作品设定 -->
@@ -211,7 +213,62 @@
         <div class="check-bar" id="checkBar"></div>
       </section>
 
-      <!-- ④ 投稿导出 -->
+      <!-- ④ 全文修订 -->
+      <section class="panel" id="panel-revise">
+        <div class="panel-head">
+          <div>
+            <h2>全文修订</h2>
+            <p>像聊天一样说出要改的地方，AI 按你的要求逐章改写正文；改完可逐章查看、一键撤销。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost sm" id="btnReviseUndo">撤销上次修订</button>
+          </div>
+        </div>
+
+        <div class="notice info">
+          这是「按你的指令批量改写」：适合统一称呼、换文风、加强冲突、删水词等全书性修改。
+          每章修订前会自动备份原文，撤销只回退最近一次修订。修订会逐章调用模型，章节多时请留意额度。
+        </div>
+
+        <div class="revise-layout">
+          <div class="card revise-chat-card">
+            <div id="reviseChat" class="revise-chat"></div>
+            <div class="revise-input-row">
+              <textarea id="f-reviseInstruction" rows="3" placeholder="例：把全书「少爷」统一改成「公子」；反派对话更阴险；每章结尾都留一个悬念……"></textarea>
+              <button class="btn primary" id="btnReviseSend">发送修订</button>
+            </div>
+            <div class="revise-quick" id="reviseQuick">
+              <span class="revise-quick-label">快捷指令：</span>
+              <button class="chip" data-cmd="把全书的称呼统一：少爷改为公子，老爷改为父亲，其余称呼保持不变。">统一称呼</button>
+              <button class="chip" data-cmd="删除废话与重复描写，把概述句改成具体场景和对话，保持剧情和字数不变。">去水词</button>
+              <button class="chip" data-cmd="加强每章的冲突与压迫感，让反派动机更明确，但不要改变原有剧情走向。">强化冲突</button>
+              <button class="chip" data-cmd="把全文改成第一人称叙述，统一语气，人名与剧情不变。">改第一人称</button>
+              <button class="chip" data-cmd="每章结尾加一句悬念钩子，不要总结全章。">加章末钩子</button>
+            </div>
+            <div class="revise-scope">
+              <label class="mini-field">修订范围
+                <select id="f-reviseScope">
+                  <option value="all">全书所有章节</option>
+                  <option value="written">仅已写正文的章节</option>
+                  <option value="current">仅当前章节</option>
+                </select>
+              </label>
+              <span class="revise-hint" id="reviseScopeHint"></span>
+            </div>
+          </div>
+
+          <div class="card revise-side">
+            <h3>修订预览</h3>
+            <div id="revisePreview" class="revise-preview">还没有修订记录。</div>
+            <div class="revise-tip">
+              <b>想让我直接帮你改？</b><br>
+              点右上角「导出工程」得到 JSON 文件，把文件和修改要求一起发给我，我改好后把工程还给你。
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ⑤ 投稿导出 -->
       <section class="panel" id="panel-export">
         <div class="panel-head">
           <div>
@@ -253,7 +310,7 @@
         </div>
       </section>
 
-      <!-- ⑤ 平台规则 -->
+      <!-- ⑥ 平台规则 -->
       <section class="panel" id="panel-rules">
         <div class="panel-head">
           <div>

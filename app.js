@@ -30,6 +30,7 @@
       hook: '', gold: '', hero: '', villain: '', style: '快节奏爽文', pov: '第三人称',
       targetWords: 150000, planChapters: 50, taboos: '',
       synopsis: '', outline: '', chapters: [], activeChapterId: null,
+      reviseChat: [], reviseBackup: null,
       createdAt: Date.now(), updatedAt: Date.now()
     };
   }
@@ -40,6 +41,10 @@
       if (raw) {
         const s = JSON.parse(raw);
         if (s && Array.isArray(s.projects) && s.projects.length) {
+          s.projects.forEach(p => {
+            if (!Array.isArray(p.reviseChat)) p.reviseChat = [];
+            if (!p.reviseBackup) p.reviseBackup = null;
+          });
           return {
             settings: Object.assign({}, defaultSettings, s.settings || {}),
             projects: s.projects,
@@ -749,8 +754,134 @@
     ].join('');
   }
 
+  /* ---------- 全文修订（对话式） ---------- */
+  function reviseStamp() {
+    const d = new Date();
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  function addReviseMsg(role, text) {
+    const p = project();
+    if (!Array.isArray(p.reviseChat)) p.reviseChat = [];
+    p.reviseChat.push({ role, text, time: reviseStamp() });
+    if (p.reviseChat.length > 60) p.reviseChat = p.reviseChat.slice(-60);
+  }
+
+  function renderRevise() {
+    const p = project();
+    const box = $('reviseChat');
+    const msgs = p.reviseChat || [];
+    box.innerHTML = msgs.length
+      ? msgs.map(m =>
+          '<div class="msg ' + (m.role === 'user' ? 'user' : 'ai') + '">' +
+          '<div class="avatar">' + (m.role === 'user' ? '我' : '改') + '</div>' +
+          '<div class="bubble">' + esc(m.text) + '<span class="mtime">' + esc(m.time) + '</span></div>' +
+          '</div>'
+        ).join('')
+      : '<div class="revise-empty">说出你想改的地方，例如「把少爷统一改成公子，反派对话更阴险」。</div>';
+    box.scrollTop = box.scrollHeight;
+
+    const scope = $('f-reviseScope').value;
+    const all = p.chapters.length;
+    const written = p.chapters.filter(c => c.content && c.content.trim()).length;
+    const count = scope === 'all' ? all : scope === 'written' ? written : (currentChapter(p) ? 1 : 0);
+    $('reviseScopeHint').textContent = '本次将修订 ' + count + ' 章（共 ' + all + ' 章，' + written + ' 章已有正文）';
+
+    const preview = $('revisePreview');
+    const b = p.reviseBackup;
+    preview.innerHTML = b
+      ? '<div class="rv-item"><b>' + esc(b.instruction.slice(0, 46)) + (b.instruction.length > 46 ? '…' : '') + '</b><br>' +
+        esc(b.time) + ' · ' + b.items.length + ' 章 · 可撤销</div>' +
+        b.items.slice(0, 8).map(it => esc(it.title) + '：' + it.before + ' → ' + it.after + ' 字').join('<br>')
+      : '还没有修订记录。';
+    $('btnReviseUndo').disabled = !b;
+  }
+
+  async function applyRevision() {
+    if (!assertReady()) return;
+    const p = project();
+    const instruction = $('f-reviseInstruction').value.trim();
+    if (!instruction) { toast('请先说出要修改的地方', true); $('f-reviseInstruction').focus(); return; }
+    const scope = $('f-reviseScope').value;
+    let targets;
+    if (scope === 'all') targets = p.chapters.slice();
+    else if (scope === 'written') targets = p.chapters.filter(c => c.content && c.content.trim());
+    else { const c = currentChapter(p); targets = c ? [c] : []; }
+    if (!targets.length) { toast('所选范围内没有可修订的章节', true); return; }
+    if (targets.length > 60 && !confirm('本次将修订 ' + targets.length + ' 章，会消耗较多额度。确定继续吗？')) return;
+
+    const backup = {
+      at: Date.now(),
+      time: new Date().toLocaleString('zh-CN', { hour12: false }),
+      instruction: instruction,
+      scope: scope,
+      items: targets.map(c => ({ id: c.id, title: c.title, before: countWords(c.content), content: c.content }))
+    };
+
+    addReviseMsg('user', instruction + '\n（范围：' + (scope === 'all' ? '全书' : scope === 'written' ? '已写正文章节' : '当前章节') + '，' + targets.length + ' 章）');
+    renderRevise(); saveState();
+
+    setBusy(true);
+    let ok = 0, fail = 0;
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const c = targets[i];
+        showLoading('正在修订第 ' + (i + 1) + '/' + targets.length + ' 章：' + c.title, true);
+        const system = baseSystem(p) + channelGuide(p) +
+          '\n你现在的任务：严格按用户的修订要求改写这一章正文。' +
+          '\n改写后必须仍是完整章节正文，剧情走向、人物关系、章节功能不得擅自改变。' +
+          '\n只输出改写后的正文，不要标题、序号、说明或批注。';
+        const user = [
+          '【用户的全文修订要求（必须逐条落实）】',
+          instruction,
+          '',
+          '【本章信息】',
+          '章节：' + c.title,
+          '冲突：' + (c.conflict || '无'),
+          '爽点：' + (c.payoff || '无'),
+          '钩子：' + (c.hook || '无'),
+          '',
+          '【本章原正文】',
+          c.content || ''
+        ].join('\n');
+        try {
+          const out = await callLLM(system, user, { maxTokens: 8000 });
+          const text = String(out || '').trim();
+          if (text) {
+            c.content = text;
+            ok++;
+          } else fail++;
+        } catch (e) { fail++; }
+        backup.items[i].after = countWords(c.content);
+      }
+      p.reviseBackup = backup;
+      addReviseMsg('ai', '修订完成：成功 ' + ok + ' 章' + (fail ? '，失败 ' + fail + ' 章（原文已保留）' : '') + '。\n可点「撤销上次修订」恢复原文，或继续说出新的修改要求。');
+      saveState();
+      renderWrite(); renderExport(); renderProjects(); renderRevise();
+      toast('已修订 ' + ok + ' 章');
+    } catch (e) {
+      addReviseMsg('ai', '修订中断：' + e.message);
+      toast('修订失败：' + e.message, true);
+    } finally { setBusy(false); hideLoading(); }
+  }
+
+  function undoRevision() {
+    const p = project();
+    const b = p.reviseBackup;
+    if (!b) { toast('没有可撤销的修订', true); return; }
+    b.items.forEach(it => {
+      const c = p.chapters.find(x => x.id === it.id);
+      if (c) c.content = it.content;
+    });
+    p.reviseBackup = null;
+    addReviseMsg('ai', '已撤销上次修订，' + b.items.length + ' 章正文已恢复为修改前的内容。');
+    saveState();
+    renderWrite(); renderExport(); renderProjects(); renderRevise();
+    toast('已撤销，原文已恢复');
+  }
+
   function renderAll() {
-    renderProjects(); renderSetup(); renderOutline(); renderWrite(); renderExport();
+    renderProjects(); renderSetup(); renderOutline(); renderWrite(); renderExport(); renderRevise();
   }
 
   /* ---------- 导出 ---------- */
@@ -761,6 +892,14 @@
     a.href = url; a.download = filename;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportProject() {
+    const p = JSON.parse(JSON.stringify(project()));
+    p.reviseBackup = null;
+    const name = (p.title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '-工程.json';
+    download(name, JSON.stringify(p, null, 2));
+    toast('工程 JSON 已导出（不含 API Key，含修订对话记录）');
   }
 
   function exportBook() {
@@ -822,6 +961,7 @@
       document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t === tab));
       document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + tab.dataset.tab));
       if (tab.dataset.tab === 'export') renderExport();
+      if (tab.dataset.tab === 'revise') renderRevise();
       if (tab.dataset.tab === 'rules') renderRules();
     });
 
@@ -938,7 +1078,20 @@
       if (c) { c.content = e.target.value; saveState(); renderCheckBar(); renderExport(); renderProjects(); }
     });
 
+    $('btnExportProject').addEventListener('click', exportProject);
     $('btnExportBook').addEventListener('click', exportBook);
+    $('btnReviseSend').addEventListener('click', applyRevision);
+    $('btnReviseUndo').addEventListener('click', undoRevision);
+    $('f-reviseInstruction').addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') applyRevision();
+    });
+    $('f-reviseScope').addEventListener('change', renderRevise);
+    $('reviseQuick').addEventListener('click', e => {
+      const chip = e.target.closest('.chip');
+      if (!chip) return;
+      $('f-reviseInstruction').value = chip.dataset.cmd;
+      $('f-reviseInstruction').focus();
+    });
     $('btnCopyChapter').addEventListener('click', () => {
       const p = project(); const c = currentChapter(p);
       if (!c || !c.content) { toast('当前章节没有正文', true); return; }
