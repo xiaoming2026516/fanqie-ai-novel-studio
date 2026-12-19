@@ -60,6 +60,8 @@
   let state = loadState();
   let saveTimer = null;
   let busy = false;
+  let manageMode = false;
+  let pendingDeleteIds = [];
 
   function saveState() {
     clearTimeout(saveTimer);
@@ -523,24 +525,104 @@
     return p.chapters.find(c => c.id === p.activeChapterId) || p.chapters[0] || null;
   }
 
+  function projectStats(p) {
+    return { words: p.chapters.reduce((n, c) => n + countWords(c.content), 0), chapters: p.chapters.length };
+  }
+
+  function fmtDate(ts) {
+    if (!ts) return '—';
+    try {
+      return new Date(ts).toLocaleString('zh-CN', {
+        year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+      });
+    } catch (e) { return String(ts); }
+  }
+
   function renderProjects() {
     const box = $('projectList');
     box.innerHTML = state.projects.map(p => {
-      const words = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
+      const st = projectStats(p);
       return '<div class="project-item' + (p.id === state.activeId ? ' active' : '') + '" data-id="' + p.id + '">' +
-        '<div class="pname">' + esc(p.title || '未命名作品') + '</div>' +
-        '<div class="pmeta">' + esc(p.channel) + ' · ' + esc(p.genre) + ' · ' + words.toLocaleString() + ' 字 / ' + p.chapters.length + ' 章</div>' +
-        '</div>';
+        (manageMode ? '<input type="checkbox" class="proj-check" data-id="' + p.id + '">' : '') +
+        '<div class="proj-info">' +
+          '<div class="pname">' + esc(p.title || '未命名作品') + '</div>' +
+          '<div class="pmeta">' + esc(p.channel) + ' · ' + esc(p.genre) + ' · ' + st.words.toLocaleString() + ' 字 / ' + st.chapters + ' 章</div>' +
+        '</div>' +
+        (manageMode ? '' : '<button class="proj-del" data-id="' + p.id + '" title="删除作品" aria-label="删除作品">×</button>') +
+      '</div>';
     }).join('');
+
     box.querySelectorAll('.project-item').forEach(el => {
-      el.addEventListener('click', () => {
+      el.addEventListener('click', e => {
         if (busy) return;
+        if (e.target.closest('.proj-del, .proj-check')) return;
+        if (manageMode) {
+          const chk = el.querySelector('.proj-check');
+          if (chk) { chk.checked = !chk.checked; syncSelectAll(); }
+          return;
+        }
         state.activeId = el.dataset.id;
         saveState(); renderAll();
       });
     });
-    const total = state.projects.reduce((n, p) => n + p.chapters.reduce((m, c) => m + countWords(c.content), 0), 0);
+    box.querySelectorAll('.proj-del').forEach(btn => {
+      btn.addEventListener('click', e => { e.stopPropagation(); openDeleteConfirm([btn.dataset.id]); });
+    });
+    box.querySelectorAll('.proj-check').forEach(chk => chk.addEventListener('change', syncSelectAll));
+
+    const total = state.projects.reduce((n, p) => n + projectStats(p).words, 0);
     $('sideStats').innerHTML = '共 ' + state.projects.length + ' 部作品 · ' + total.toLocaleString() + ' 字';
+    $('manageBar').classList.toggle('hidden', !manageMode);
+    $('btnManage').textContent = manageMode ? '完成' : '管理';
+    if (manageMode) syncSelectAll();
+  }
+
+  function syncSelectAll() {
+    const all = $('chkAllProjects');
+    if (!all) return;
+    const checks = [...document.querySelectorAll('.proj-check')];
+    all.checked = checks.length > 0 && checks.every(el => el.checked);
+  }
+
+  function openDeleteConfirm(ids) {
+    if (busy) { toast('请等待当前生成完成', true); return; }
+    pendingDeleteIds = (ids || []).filter(id => state.projects.some(p => p.id === id));
+    if (!pendingDeleteIds.length) return;
+    $('deleteList').innerHTML = pendingDeleteIds.map(id => {
+      const p = state.projects.find(x => x.id === id);
+      const st = projectStats(p);
+      return '<div class="delete-item">' +
+        '<div class="di-title">' + esc(p.title || '未命名作品') + (p.id === state.activeId ? '<span class="di-cur">当前作品</span>' : '') + '</div>' +
+        '<div class="di-meta">' + esc(p.channel) + ' · ' + esc(p.genre) + ' · ' + st.chapters + ' 章 / ' + st.words.toLocaleString() + ' 字</div>' +
+        '<div class="di-time">创建于 ' + fmtDate(p.createdAt) + ' · 最后修改 ' + fmtDate(p.updatedAt) + '</div>' +
+      '</div>';
+    }).join('');
+    $('modalDelete').classList.remove('hidden');
+  }
+
+  function closeDeleteConfirm() {
+    $('modalDelete').classList.add('hidden');
+    pendingDeleteIds = [];
+  }
+
+  function confirmDelete() {
+    if (!pendingDeleteIds.length) return;
+    const ids = new Set(pendingDeleteIds);
+    const n = pendingDeleteIds.length;
+    state.projects = state.projects.filter(p => !ids.has(p.id));
+    let autoCreated = false;
+    if (!state.projects.length) {
+      const p = newProject();
+      state.projects.push(p); state.activeId = p.id; autoCreated = true;
+    } else if (ids.has(state.activeId)) {
+      state.activeId = state.projects[0].id;
+    }
+    manageMode = false;
+    closeDeleteConfirm();
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+    catch (e) { toast('删除后保存失败：' + e.message, true); }
+    renderAll();
+    toast('已删除 ' + n + ' 部作品' + (autoCreated ? '，已新建一部空白作品' : ''));
   }
 
   const SETUP_FIELDS = {
@@ -981,6 +1063,23 @@
       toast('已新建作品');
     });
 
+    $('btnManage').addEventListener('click', () => {
+      if (busy) return;
+      manageMode = !manageMode;
+      renderProjects();
+    });
+    $('btnCancelManage').addEventListener('click', () => { manageMode = false; renderProjects(); });
+    $('chkAllProjects').addEventListener('change', e => {
+      document.querySelectorAll('.proj-check').forEach(chk => { chk.checked = e.target.checked; });
+    });
+    $('btnDeleteSelected').addEventListener('click', () => {
+      const ids = [...document.querySelectorAll('.proj-check:checked')].map(el => el.dataset.id);
+      if (!ids.length) { toast('请先勾选要删除的作品', true); return; }
+      openDeleteConfirm(ids);
+    });
+    $('btnConfirmDelete').addEventListener('click', confirmDelete);
+    document.querySelectorAll('[data-close-delete]').forEach(el => el.addEventListener('click', closeDeleteConfirm));
+
     $('btnSave').addEventListener('click', () => {
       localStorage.setItem(STORE_KEY, JSON.stringify(state));
       toast('已保存到本机浏览器');
@@ -1122,7 +1221,9 @@
       closeSettings(); toast('API 设置已保存');
     });
 
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSettings(); });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { closeSettings(); closeDeleteConfirm(); }
+    });
   }
 
   bind();
