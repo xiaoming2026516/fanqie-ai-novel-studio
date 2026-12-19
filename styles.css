@@ -133,6 +133,8 @@ textarea{resize:vertical;line-height:1.7}
   font-family:"Songti SC","SimSun",serif;font-size:15px;line-height:2;
   min-height:420px;
 }
+.field-row{display:flex;align-items:center;gap:8px}
+.copy-body-btn{margin-left:auto}
 .mini-field{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2)}
 .mini-field input{width:84px;padding:5px 8px}
 .check-field{display:flex;align-items:center;gap:8px;font-size:13px;margin:6px 0 12px}

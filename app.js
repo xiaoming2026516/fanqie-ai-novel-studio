@@ -1366,7 +1366,12 @@
     $('btnCopyChapter').addEventListener('click', () => {
       const p = project(); const c = currentChapter(p);
       if (!c || !c.content) { toast('当前章节没有正文', true); return; }
-      copyText(c.title + '\n\n' + c.content, '本章已复制');
+      copyText(c.title + '\n\n' + c.content, '本章已复制（含标题）');
+    });
+    $('btnCopyBody').addEventListener('click', () => {
+      const body = $('f-content').value;
+      if (!body.trim()) { toast('当前章节没有正文可复制', true); return; }
+      copyText(body, '本章正文已复制（不含标题，可直接粘贴到番茄正文框）');
     });
     $('btnExportInfo').addEventListener('click', () => copyText(infoCard(project()), '投稿信息卡已复制'));
     $('copySynopsis').addEventListener('click', () => copyText($('synopsisText').textContent, '简介已复制'));
