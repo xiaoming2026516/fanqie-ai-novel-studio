@@ -1161,6 +1161,13 @@
     }
   }
 
+  // 去掉「第X章」前缀，只留标题正文；兼容阿拉伯/中文数字、空格与常见分隔符
+  function chapterTitleOnly(value) {
+    return String(value || '').trim()
+      .replace(/^第\s*(?:\d+|[零〇一二三四五六七八九十百千两]+)\s*章\s*(?:[：:、.．\-—]\s*)?/, '')
+      .trim();
+  }
+
   function copyText(text, okMsg) {
     if (navigator.clipboard && window.isSecureContext) {
       navigator.clipboard.writeText(text).then(() => toast(okMsg)).catch(() => fallbackCopy(text, okMsg));
@@ -1374,9 +1381,9 @@
       copyText(body, '本章正文已复制（不含标题，可直接粘贴到番茄正文框）');
     });
     $('btnCopyTitle').addEventListener('click', () => {
-      const title = $('f-chapterTitle').value.trim();
-      if (!title) { toast('当前章节没有标题可复制', true); return; }
-      copyText(title, '本章标题已复制，可直接粘贴到番茄标题框');
+      const title = chapterTitleOnly($('f-chapterTitle').value);
+      if (!title) { toast('当前章节只有章号，没有标题可复制', true); return; }
+      copyText(title, '已复制标题（不含章号），可直接粘贴到番茄标题框');
     });
     $('btnExportInfo').addEventListener('click', () => copyText(infoCard(project()), '投稿信息卡已复制'));
     $('copySynopsis').addEventListener('click', () => copyText($('synopsisText').textContent, '简介已复制'));
