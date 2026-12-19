@@ -30,9 +30,18 @@
     <aside class="sidebar">
       <div class="side-head">
         <h2>我的作品</h2>
-        <button class="btn primary sm" id="btnNew">+ 新建</button>
+        <div class="side-head-actions">
+          <button class="btn ghost sm" id="btnManage">管理</button>
+          <button class="btn primary sm" id="btnNew">+ 新建</button>
+        </div>
       </div>
       <div id="projectList" class="project-list"></div>
+      <div class="manage-bar hidden" id="manageBar">
+        <label class="check-field"><input type="checkbox" id="chkAllProjects"> 全选</label>
+        <span class="grow"></span>
+        <button class="btn ghost sm" id="btnCancelManage">取消</button>
+        <button class="btn danger sm" id="btnDeleteSelected">删除选中</button>
+      </div>
       <div class="side-foot">
         <div class="side-stat" id="sideStats"></div>
         <div class="side-tip">所有数据保存在本机 localStorage，不会上传。</div>
@@ -207,7 +216,7 @@
           <textarea id="f-chapterOutline" rows="3"></textarea>
         </label>
         <label class="field">
-          <span>正文 <em id="wordCount"></em></span>
+          <span class="field-row">正文 <em id="wordCount"></em><button type="button" class="btn ghost sm copy-body-btn" id="btnCopyBody">一键复制本章正文</button></span>
           <textarea id="f-content" class="content-editor" rows="22" placeholder="点击「生成正文」开始……"></textarea>
         </label>
         <div class="check-bar" id="checkBar"></div>
@@ -278,7 +287,25 @@
           <div class="head-actions">
             <button class="btn ghost" id="btnCopyChapter">复制本章</button>
             <button class="btn ghost" id="btnExportInfo">复制投稿信息卡</button>
+            <button class="btn accent" id="btnExportPack">一键打包投稿包</button>
             <button class="btn primary" id="btnExportBook">导出全书 TXT</button>
+          </div>
+        </div>
+
+        <div class="card pack-card">
+          <div class="pack-head">
+            <div>
+              <h3>一键打包投稿包 <span class="pack-badge">推荐</span></h3>
+              <p class="pack-desc">自动整理成可直接照着投稿的文件夹：投稿清单 + 标签方案 + 逐章正文 + 全书正文 + 简介，一个 ZIP 全部打包。你在作家后台按清单复制粘贴即可。</p>
+            </div>
+          </div>
+          <div class="pack-row">
+            <label class="mini-field">封面图（可选，&lt;5MB） <input type="file" id="packCover" accept="image/*"></label>
+            <span class="pack-hint" id="packCoverHint">未选封面时，包内会放「封面说明.txt」提示你手动制作/上传</span>
+          </div>
+          <div class="pack-row">
+            <button class="btn accent" id="btnExportPack2">生成投稿包 ZIP</button>
+            <span class="pack-hint">纯本地生成，不上传任何数据；封面仅限 JPG/PNG 且小于 5MB 才会打进包里</span>
           </div>
         </div>
 
@@ -374,9 +401,26 @@
   </div>
 </div>
 
+<!-- 删除确认弹窗 -->
+<div class="modal hidden" id="modalDelete">
+  <div class="modal-backdrop" data-close-delete></div>
+  <div class="modal-box">
+    <div class="modal-head"><h2>删除作品</h2><button class="icon-btn" data-close-delete>×</button></div>
+    <div class="modal-body">
+      <div class="notice warn"><strong>删除后无法恢复。</strong>请核对下面列出的作品信息，确认它们都是你不再需要的。同名作品可凭章节数和创建时间区分。</div>
+      <div id="deleteList" class="delete-list"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" data-close-delete>取消</button>
+      <button class="btn danger" id="btnConfirmDelete">确认删除</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast hidden"></div>
 <div id="loading" class="loading hidden"><div class="spinner"></div><span id="loadingText">正在生成……</span></div>
 
+<script src="zip.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
