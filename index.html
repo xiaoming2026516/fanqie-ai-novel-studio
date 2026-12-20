@@ -451,6 +451,17 @@
             <button class="btn ghost sm" id="btnReviewRange">看区间</button>
             <em class="review-range-hint">单次最多 100 章 · 按全文分批精读</em>
           </div>
+          <div class="review-memory">
+            <div class="review-memory-head">
+              <span>看稿记忆 · 勾选要承接的区间（相邻区间自动承接）</span>
+              <span class="review-memory-actions">
+                <button class="btn ghost xs" id="btnImportReviewMemory">导入旧报告</button>
+                <button class="btn ghost xs" id="btnClearReviewMemory">清空</button>
+              </span>
+            </div>
+            <div id="reviewMemoryList" class="review-memory-list"><em class="review-memory-empty">还没有历史看稿。看完一个区间后会自动存档。</em></div>
+            <div id="carryHint" class="review-memory-hint"></div>
+          </div>
           <pre id="reviewReport" class="info-preview report-box">还没有看稿报告。点「看本章」「看全书」或「看区间」开始。</pre>
         </div>
 

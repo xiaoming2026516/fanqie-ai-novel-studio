@@ -65,7 +65,7 @@
       targetWords: 150000, planChapters: 50, taboos: '',
       synopsis: '', outline: '', chapters: [], activeChapterId: null,
       reviseChat: [], reviseBackup: null,
-      writerPrefs: '', reviewReport: '', humanReport: '', worldIndex: emptyWorldIndex(),
+      writerPrefs: '', reviewReport: '', humanReport: '', reviewMemory: emptyReviewMemory(), worldIndex: emptyWorldIndex(),
       // 复盘闭环：伏笔回收表 + 版本快照（版本号 1.0 起，每次 +0.1）
       foreshadows: [], versionSnapshots: [], docVersion: 1.0, loopReport: '',
       createdAt: Date.now(), updatedAt: Date.now()
@@ -80,6 +80,10 @@
       if (typeof p.writerPrefs !== 'string') p.writerPrefs = '';
       if (typeof p.reviewReport !== 'string') p.reviewReport = '';
       if (typeof p.humanReport !== 'string') p.humanReport = '';
+      if (!p.reviewMemory || typeof p.reviewMemory !== 'object' || Array.isArray(p.reviewMemory)) p.reviewMemory = emptyReviewMemory();
+      if (!Array.isArray(p.reviewMemory.items)) p.reviewMemory.items = [];
+      if (!Array.isArray(p.reviewMemory.selected)) p.reviewMemory.selected = [];
+      if (typeof p.reviewMemory.touched !== 'boolean') p.reviewMemory.touched = false;
       if (!p.worldIndex) p.worldIndex = emptyWorldIndex();
       if (!Array.isArray(p.worldIndex.characters)) p.worldIndex.characters = [];
       if (!Array.isArray(p.worldIndex.events)) p.worldIndex.events = [];
@@ -782,6 +786,7 @@
     const p = project();
     $('f-writerPrefs').value = p.writerPrefs || '';
     $('reviewReport').textContent = p.reviewReport || '还没有看稿报告。点「看本章」「看全书」或「看区间」开始。';
+    renderReviewMemory(p);
     $('humanReport').textContent = p.humanReport || '点「检查本章」统计 AI 高频词与重复表达。';
   }
 
@@ -890,6 +895,149 @@
     finally { setBusy(false); hideLoading(); }
   }
 
+  // ===== 区间看稿记忆：让后一段看稿能承接前一段 =====
+  function emptyReviewMemory() { return { items: [], selected: [], touched: false }; }
+
+  function clipText(text, n) {
+    const s = String(text || '');
+    return s.length <= n ? s : s.slice(0, n) + '\n……（此处已按上下文上限截断，完整版见存档报告）';
+  }
+
+  function buildLedger(picked, from) {
+    const lines = [], seen = new Set();
+    picked.forEach((c, i) => {
+      const body = String(c.content || '');
+      const no = from + i;
+      const re = /(欠阴[：:]?\s*\d+\s*年(?:\d+\s*个月)?|余寿[^\n，。；]{0,18}|\d+\s*年(?:\d+\s*个月)?)/g;
+      let m;
+      while ((m = re.exec(body)) && lines.length < 80) {
+        const v = m[1].replace(/\s+/g, '');
+        const key = no + '|' + v;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        lines.push('第' + no + '章：' + v);
+      }
+    });
+    return lines.slice(0, 80).join('\n');
+  }
+
+  function buildIndex(picked, from) {
+    return picked.map((c, i) => {
+      const body = String(c.content || '');
+      return '第' + (from + i) + '章《' + (c.title || '') + '》\n开头：' + body.slice(0, 180) + '\n结尾：' + body.slice(-120);
+    }).join('\n');
+  }
+
+  function buildUnresolved(report) {
+    return String(report || '').split('\n').filter(l => {
+      const s = l.trim();
+      return s.length > 8 && s.length < 220 && /P0|P1|P2|P3|必须|矛盾|复读|断裂|重名|冲突|未接|失联|对不上|硬伤|需改|建议/.test(s);
+    }).slice(0, 45).join('\n');
+  }
+
+  function saveReviewMemory(p, from, to, report, picked) {
+    const mem = p.reviewMemory || (p.reviewMemory = emptyReviewMemory());
+    const raw = picked.map((c, i) => ({ no: from + i, title: c.title || '', text: String(c.content || '') }));
+    const item = {
+      id: 'rv_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      from: from, to: to, createdAt: Date.now(),
+      report: clipText(report, 50000),
+      unresolved: buildUnresolved(report),
+      ledger: buildLedger(picked, from),
+      index: buildIndex(picked, from),
+      raw: raw
+    };
+    mem.items.push(item);
+    if (mem.items.length > 12) mem.items.splice(0, mem.items.length - 12);
+    // 控制本地存储体积：只保留最近三份的边界原文，其余只留报告与索引
+    mem.items.forEach((x, idx) => {
+      if (idx < mem.items.length - 3) delete x.raw;
+      else if (Array.isArray(x.raw) && x.raw.length > 16) {
+        x.raw = x.raw.slice(0, 4).concat(x.raw.slice(-12));
+      }
+    });
+    // 不在这里预设 selected：承接来源由当前起始章在 resolveCarryItems 中动态推导，
+    // 否则会把刚看完的区间自己当成“已看区间”造成自我引用。
+  }
+
+  function resolveCarryItems(p, from) {
+    const mem = p.reviewMemory || emptyReviewMemory();
+    if (mem.touched) return mem.items.filter(it => mem.selected.indexOf(it.id) >= 0);
+    if (!Number.isFinite(from)) return [];
+    const exact = mem.items.filter(it => it.to === from - 1).sort((a, b) => b.createdAt - a.createdAt);
+    if (exact.length) return [exact[0]];
+    const before = mem.items.filter(it => it.to < from).sort((a, b) => b.to - a.to);
+    return before.length ? [before[0]] : [];
+  }
+
+  function continuityFor(p, from, to) {
+    const chosen = resolveCarryItems(p, from);
+    if (!chosen.length) return null;
+    const blocks = chosen.map(it => {
+      const parts = [
+        '【已看区间】第' + it.from + '—' + it.to + '章',
+        '【该次报告全文】\n' + clipText(it.report, 12000),
+        '【未解决/待核对清单】\n' + clipText(it.unresolved || buildUnresolved(it.report), 4000),
+        '【人物与数值口径表】\n' + clipText(it.ledger, 4000),
+        '【正文压缩索引】\n' + clipText(it.index, 9000)
+      ];
+      if (Array.isArray(it.raw) && it.raw.length) {
+        const raw = it.raw.map(x => '第' + x.no + '章《' + x.title + '》\n' + x.text).join('\n\n');
+        parts.push('【已看区间边界章节原文（用于跨区间复读比对）】\n' + clipText(raw, 14000));
+      }
+      return parts.join('\n\n');
+    });
+    return {
+      text: '【承接档案：以下区间已看过，不要重复报已经指出的问题；重点检查跨区间复读、人物与数值口径冲突、伏笔是否接得上】\n\n' + blocks.join('\n\n────────\n\n'),
+      sources: chosen.map(it => '第' + it.from + '—' + it.to + '章').join('、')
+    };
+  }
+
+  function updateCarryHint(p) {
+    const el = $('carryHint');
+    if (!el) return;
+    const from = parseInt(($('f-reviewFrom') || {}).value, 10);
+    const mem = p.reviewMemory || emptyReviewMemory();
+    const chosen = resolveCarryItems(p, from);
+    if (!chosen.length) { el.textContent = '当前未承接历史报告，本次区间将独立看稿。'; return; }
+    const adj = chosen.some(it => it.to === from - 1);
+    el.textContent = '本次承接：' + chosen.map(it => '第' + it.from + '—' + it.to + '章').join('、') + (adj ? '（相邻区间，自动承接）' : '') + '；报告末尾单列跨区间一致性。';
+  }
+
+  function renderReviewMemory(p) {
+    const list = $('reviewMemoryList');
+    if (!list) return;
+    const mem = p.reviewMemory || emptyReviewMemory();
+    if (!mem.items.length) {
+      list.innerHTML = '<em class="review-memory-empty">还没有历史看稿。看完一个区间后会自动存档。</em>';
+    } else {
+      const from = parseInt(($('f-reviewFrom') || {}).value, 10);
+      const carried = resolveCarryItems(p, from).map(it => it.id);
+      list.innerHTML = mem.items.slice().reverse().map(it => {
+        const checked = carried.indexOf(it.id) >= 0 ? ' checked' : '';
+        const d = new Date(it.createdAt);
+        const ts = isNaN(d.getTime()) ? '' : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        return '<div class="review-memory-item"><label><input type="checkbox" data-rv-id="' + it.id + '"' + checked + '><span>第' + it.from + '—' + it.to + '章</span><span class="rv-tag">' + ts + '</span></label></div>';
+      }).join('');
+      list.querySelectorAll('input[type=checkbox]').forEach(el => {
+        el.addEventListener('change', () => {
+          const p2 = project(), m = p2.reviewMemory;
+          const id = el.getAttribute('data-rv-id');
+          if (!m.touched) {
+            // 首次手动勾选：先把自动推导的承接集固化下来，再应用本次点击
+            m.selected = resolveCarryItems(p2, parseInt(($('f-reviewFrom') || {}).value, 10)).map(x => x.id);
+            m.touched = true;
+          }
+          if (el.checked) { if (m.selected.indexOf(id) < 0) m.selected.push(id); }
+          else { m.selected = m.selected.filter(x => x !== id); }
+          saveState();
+          renderReviewMemory(p2);
+        });
+      });
+    }
+    updateCarryHint(p);
+  }
+
   const RANGE_BATCH_SYSTEM = [
     '你是资深中文网文签约编辑，熟悉番茄小说的读者偏好、签约审核与 AI 内容治理规则。',
     '这是"区间看稿"的一批。你只输出本批的审稿发现，绝不改写原文，不输出解释或元话语。',
@@ -914,19 +1062,22 @@
     '6. 签约风险与优先修改清单（按急迫程度排序）'
   ].join('\n');
 
-  function splitRangeBatches(chapters, maxChars) {
+  function splitRangeBatches(chapters, maxChars, from) {
     const batches = [];
-    let cur = [], size = 0;
+    let cur = [], size = 0, start = from || 1;
     for (let i = 0; i < chapters.length; i++) {
       const c = chapters[i];
       const body = String(c.content || '');
-      const block = '第' + (i + 1) + '章《' + (c.title || '') + '》\n' + body;
+      const no = (from || 1) + i;
+      // 章号必须用全书章号，否则看101—152章时会被当成第1—52章，导致报告章号全错
+      const block = '第' + no + '章《' + (c.title || '') + '》\n' + body;
       if (cur.length && size + block.length > maxChars) {
-        batches.push(cur.join('\n\n')); cur = []; size = 0;
+        batches.push({ text: cur.join('\n\n'), start: start, end: no - 1 });
+        cur = []; size = 0; start = no;
       }
       cur.push(block); size += block.length;
     }
-    if (cur.length) batches.push(cur.join('\n\n'));
+    if (cur.length) batches.push({ text: cur.join('\n\n'), start: start, end: (from || 1) + chapters.length - 1 });
     return batches;
   }
 
@@ -947,26 +1098,30 @@
       $('f-reviewTo').value = to;
     }
     const picked = p.chapters.slice(from - 1, to);
-    const batches = splitRangeBatches(picked, 16000);
+    const batches = splitRangeBatches(picked, 16000, from);
     const totalBatches = batches.length;
     const partials = [];
+    const carry = continuityFor(p, from, to);
 
     setBusy(true);
     try {
       for (let i = 0; i < totalBatches; i++) {
-        showLoading('区间精读：第 ' + (i + 1) + '/' + totalBatches + ' 批（第 ' + (from + i) + ' 章起）……', true);
+        const b = batches[i];
+        showLoading('区间精读：第 ' + (i + 1) + '/' + totalBatches + ' 批（第 ' + b.start + '—' + b.end + ' 章）……', true);
         let full = '';
-        const heading = '第 ' + from + ' 章至第 ' + to + ' 章（共 ' + (to - from + 1) + ' 章）第 ' + (i + 1) + '/' + totalBatches + ' 批全文';
+        const heading = '第 ' + from + ' 章至第 ' + to + ' 章（共 ' + (to - from + 1) + ' 章）第 ' + (i + 1) + '/' + totalBatches + ' 批全文，本批为第 ' + b.start + '—' + b.end + ' 章';
         const out = await callLLM(RANGE_BATCH_SYSTEM, [
           reviewHead(p),
           '',
+          carry ? carry.text : '',
           '【看稿范围】' + heading,
           '',
           '【本批原文材料（全文）】',
-          batches[i],
+          b.text,
           '',
           '请严格按下面结构输出本批审稿发现：',
-          RANGE_BATCH_STRUCTURE
+          RANGE_BATCH_STRUCTURE,
+          carry ? '\n注意：本批章号是全书章号，直接引用，不要重新编号。承接档案里已指出的问题不要重复报，但如在本批再次出现请标明“跨区间复读”。' : ''
         ].join('\n'), {
           maxTokens: 4000,
           complete: true,
@@ -978,18 +1133,23 @@
 
       showLoading('正在汇总区间审稿报告……', true);
       let finalFull = '', didTruncate = false;
+      const finalStructure = carry
+        ? RANGE_FINAL_STRUCTURE + '\n7. 与已看区间的跨区间一致性（人物身份、数值口径、伏笔接续、复读句是否延续、上次未解决问题是否仍存在）'
+        : RANGE_FINAL_STRUCTURE;
       const out = await callLLM(REVIEW_SYSTEM, [
         reviewHead(p),
         '',
+        carry ? carry.text : '',
         '【看稿范围】第 ' + from + ' 章至第 ' + to + ' 章（共 ' + (to - from + 1) + ' 章，分 ' + totalBatches + ' 批全文精读）',
         '',
         '【分批审稿发现】',
         partials.join('\n\n'),
         '',
         '请把上面的分批发现去重、合并成一份完整的区间审稿报告，严格按下面结构输出：',
-        RANGE_FINAL_STRUCTURE,
+        finalStructure,
         '',
-        '汇总要求：合并同类问题，按急迫程度排序；指出具体章号与原文短句；重点覆盖跨章复读、伏笔矛盾与节奏掉点。'
+        '汇总要求：合并同类问题，按急迫程度排序；指出具体章号与原文短句，章号一律用全书章号（第 ' + from + '—' + to + ' 章），不要重新编号；重点覆盖跨章复读、伏笔矛盾与节奏掉点。',
+        carry ? '\n本次为承接看稿（承接来源：' + carry.sources + '）。报告以“本区间新问题”为主，已经在上次报告中指出且本次未再出现的问题不要重复列；凡与上次区间有关联的，必须写明“承接第几章的什么问题、现在是延续还是已修复”。' : ''
       ].join('\n'), {
         maxTokens: 7000,
         complete: true,
@@ -1007,6 +1167,8 @@
         toast('区间看稿报告已生成（第 ' + from + '—' + to + ' 章，原文未改动）');
       }
       p.reviewReport = report;
+      saveReviewMemory(p, from, to, report, picked);
+      renderReviewMemory(p);
       $('reviewReport').textContent = report;
       saveState();
     } catch (e) {
@@ -3292,6 +3454,10 @@
             if (typeof p.writerPrefs !== 'string') p.writerPrefs = '';
             if (typeof p.reviewReport !== 'string') p.reviewReport = '';
             if (typeof p.humanReport !== 'string') p.humanReport = '';
+            if (!p.reviewMemory || typeof p.reviewMemory !== 'object' || Array.isArray(p.reviewMemory)) p.reviewMemory = emptyReviewMemory();
+            if (!Array.isArray(p.reviewMemory.items)) p.reviewMemory.items = [];
+            if (!Array.isArray(p.reviewMemory.selected)) p.reviewMemory.selected = [];
+      if (typeof p.reviewMemory.touched !== 'boolean') p.reviewMemory.touched = false;
             const w = p.worldIndex || emptyWorldIndex();
             ['characters', 'events', 'relations', 'rules', 'factions', 'chapters'].forEach(k => {
               if (!Array.isArray(w[k])) w[k] = [];
@@ -3475,6 +3641,26 @@
     $('btnReviewChapter').addEventListener('click', () => runReview('chapter'));
     $('btnReviewBook').addEventListener('click', () => runReview('book'));
     $('btnReviewRange').addEventListener('click', () => runReview('range'));
+    if ($('f-reviewFrom')) $('f-reviewFrom').addEventListener('change', () => renderReviewMemory(project()));
+    if ($('f-reviewTo')) $('f-reviewTo').addEventListener('change', () => renderReviewMemory(project()));
+    if ($('btnImportReviewMemory')) $('btnImportReviewMemory').addEventListener('click', () => {
+      const p = project();
+      const from = parseInt(window.prompt('这段旧报告覆盖的起始章号：', '1'), 10);
+      if (!Number.isFinite(from) || from < 1) return;
+      const to = parseInt(window.prompt('结束章号：', String(Math.min(p.chapters.length, from + 99))), 10);
+      if (!Number.isFinite(to) || to < from || to > p.chapters.length) { toast('章号无效', true); return; }
+      const text = window.prompt('粘贴该次完整审稿报告（可只粘贴报告正文）：');
+      if (!text || !text.trim()) return;
+      saveReviewMemory(p, from, to, text.trim(), p.chapters.slice(from - 1, to));
+      renderReviewMemory(p); saveState();
+      toast('已导入第 ' + from + '—' + to + ' 章历史报告，可勾选承接');
+    });
+    if ($('btnClearReviewMemory')) $('btnClearReviewMemory').addEventListener('click', () => {
+      if (!window.confirm('清空本项目的全部看稿记忆？报告正文不会被删除。')) return;
+      const p = project();
+      p.reviewMemory = emptyReviewMemory();
+      saveState(); renderReviewMemory(p); toast('看稿记忆已清空');
+    });
     $('btnHumanCheck').addEventListener('click', humanCheck);
     $('btnCopyReport').addEventListener('click', () => {
       const text = $('reviewReport').textContent.trim();
