@@ -206,47 +206,81 @@
     } else {
       headers['Authorization'] = 'Bearer ' + (s.apiKey || '');
     }
-    const body = {
-      model: s.model,
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-      temperature: options.temperature == null ? s.temperature : options.temperature,
-      stream: !!(s.stream && options.onChunk)
-    };
-    if (options.maxTokens) body.max_tokens = options.maxTokens;
+    const stream = !!(s.stream && options.onChunk);
 
-    const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
-    if (!res.ok) {
-      let detail = '';
-      try { detail = (await res.text()).slice(0, 400); } catch (e) { }
-      throw new Error('接口返回 ' + res.status + '：' + detail);
-    }
-    if (!body.stream) {
-      const data = await res.json();
-      return (data.choices && data.choices[0] && data.choices[0].message.content) || '';
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '', full = '';
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-      for (const line of lines) {
-        const t = line.trim();
-        if (!t.startsWith('data:')) continue;
-        const payload = t.slice(5).trim();
-        if (!payload || payload === '[DONE]') continue;
-        try {
-          const j = JSON.parse(payload);
-          const delta = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
-          if (delta) { full += delta; options.onChunk(delta); }
-        } catch (e) { /* 忽略不完整分片 */ }
+    // 单次请求：返回 { text, finish }，finish 为 finish_reason（length 表示被 token 上限截断）
+    async function request(messages) {
+      const body = {
+        model: s.model,
+        messages,
+        temperature: options.temperature == null ? s.temperature : options.temperature,
+        stream
+      };
+      if (options.maxTokens) body.max_tokens = options.maxTokens;
+      const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+      if (!res.ok) {
+        let detail = '';
+        try { detail = (await res.text()).slice(0, 400); } catch (e) { }
+        throw new Error('接口返回 ' + res.status + '：' + detail);
       }
+      if (!stream) {
+        const data = await res.json();
+        const choice = data.choices && data.choices[0];
+        return {
+          text: (choice && choice.message && choice.message.content) || '',
+          finish: (choice && choice.finish_reason) || ''
+        };
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '', full = '', finish = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t.startsWith('data:')) continue;
+          const payload = t.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const j = JSON.parse(payload);
+            const choice = j.choices && j.choices[0];
+            if (!choice) continue;
+            if (choice.finish_reason) finish = choice.finish_reason;
+            const delta = choice.delta && choice.delta.content;
+            if (delta) { full += delta; options.onChunk(delta); }
+          } catch (e) { /* 忽略不完整分片 */ }
+        }
+      }
+      return { text: full, finish };
     }
-    return full;
+
+    // 截断续写：若 finish_reason === 'length'，把已产出内容作为 assistant 上下文继续写，最多 maxRounds 轮
+    let acc = '', truncated = false;
+    let messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
+    const maxRounds = options.complete ? Math.max(1, options.maxRounds || 3) : 1;
+    for (let round = 0; round < maxRounds; round++) {
+      const r = await request(messages);
+      acc += r.text || '';
+      if (r.finish === 'length' && round < maxRounds - 1) {
+        truncated = true;
+        messages = [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+          { role: 'assistant', content: acc },
+          { role: 'user', content: '你的上一条回复因长度限制被截断了。请从中断处继续把剩余内容写完：直接衔接，不要重复已经输出的内容，不要解释、道歉或加任何元话语。' }
+        ];
+        continue;
+      }
+      break;
+    }
+    if (truncated && options.onTruncated) {
+      try { options.onTruncated(); } catch (e) { }
+    }
+    return acc;
   }
 
   function parseJsonArray(text) {
@@ -817,7 +851,7 @@
     }
     setBusy(true); showLoading('正在看稿……', true);
     try {
-      let full = '';
+      let full = '', didTruncate = false;
       const out = await callLLM(REVIEW_SYSTEM, [
         reviewHead(p),
         '',
@@ -829,16 +863,24 @@
         '请严格按下面结构输出审稿报告：',
         structure
       ].join('\n'), {
-        maxTokens: 3500,
+        maxTokens: 7000,
+        complete: true,
+        onTruncated: () => { didTruncate = true; },
         onChunk: (d) => {
           full += d;
           $('reviewReport').textContent = full;
         }
       });
-      p.reviewReport = (out || full).trim();
-      $('reviewReport').textContent = p.reviewReport;
+      let report = (out || full).trim();
+      if (didTruncate) {
+        report += '\n\n〔提示：原输出触发长度上限，已自动续写补全；个别处可能衔接不够顺，请以完整报告为准。〕';
+        toast('看稿报告已生成并自动补全（原文未改动）');
+      } else {
+        toast('看稿报告已生成（原文未改动）');
+      }
+      p.reviewReport = report;
+      $('reviewReport').textContent = report;
       saveState();
-      toast('看稿报告已生成（原文未改动）');
     } catch (e) { toast('看稿失败：' + e.message, true); }
     finally { setBusy(false); hideLoading(); }
   }
@@ -921,7 +963,8 @@
           '请严格按下面结构输出本批审稿发现：',
           RANGE_BATCH_STRUCTURE
         ].join('\n'), {
-          maxTokens: 2400,
+          maxTokens: 4000,
+          complete: true,
           onChunk: (d) => { full += d; }
         });
         partials.push('【第 ' + (i + 1) + ' 批】\n' + (out || full).trim());
@@ -929,7 +972,7 @@
       }
 
       showLoading('正在汇总区间审稿报告……', true);
-      let finalFull = '';
+      let finalFull = '', didTruncate = false;
       const out = await callLLM(REVIEW_SYSTEM, [
         reviewHead(p),
         '',
@@ -943,16 +986,24 @@
         '',
         '汇总要求：合并同类问题，按急迫程度排序；指出具体章号与原文短句；重点覆盖跨章复读、伏笔矛盾与节奏掉点。'
       ].join('\n'), {
-        maxTokens: 3500,
+        maxTokens: 7000,
+        complete: true,
+        onTruncated: () => { didTruncate = true; },
         onChunk: (d) => {
           finalFull += d;
           $('reviewReport').textContent = finalFull;
         }
       });
-      p.reviewReport = (out || finalFull).trim();
-      $('reviewReport').textContent = p.reviewReport;
+      let report = (out || finalFull).trim();
+      if (didTruncate) {
+        report += '\n\n〔提示：原输出触发长度上限，已自动续写补全；个别处可能衔接不够顺，请以完整报告为准。〕';
+        toast('区间看稿报告已生成并自动补全（原文未改动）');
+      } else {
+        toast('区间看稿报告已生成（第 ' + from + '—' + to + ' 章，原文未改动）');
+      }
+      p.reviewReport = report;
+      $('reviewReport').textContent = report;
       saveState();
-      toast('区间看稿报告已生成（第 ' + from + '—' + to + ' 章，原文未改动）');
     } catch (e) {
       toast('区间看稿失败：' + e.message, true);
     } finally {
