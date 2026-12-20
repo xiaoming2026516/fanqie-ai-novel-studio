@@ -304,6 +304,13 @@ table.mini th{background:#f5f0e5}
 .modal-body{padding:18px 20px;overflow:auto}
 .modal-foot{padding:14px 20px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:8px}
 .test-row{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--ink-3)}
+.slot-item{border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin-bottom:10px;background:var(--paper)}
+.slot-head{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}
+.slot-head b{color:var(--ink-2)}
+.slot-head em{font-style:normal;font-size:11px;color:var(--ink-3);font-weight:400}
+.slot-body{display:flex;flex-direction:column;gap:7px;margin-top:9px;padding-top:9px;border-top:1px dashed var(--line)}
+.slot-row{display:flex;gap:7px}
+.slot-row input,.slot-row select{flex:1;min-width:0;padding:6px 8px;font-size:12px;border:1px solid var(--line);border-radius:7px;background:#fff;color:var(--ink)}
 .delete-list{display:flex;flex-direction:column;gap:10px;max-height:46vh;overflow:auto;margin-top:14px}
 .delete-item{background:#fff8f4;border:1px solid #ecd2c5;border-radius:9px;padding:10px 12px}
 .di-title{font-weight:600;font-size:13px;margin-bottom:4px;word-break:break-word}
