@@ -415,12 +415,17 @@
           <div class="card world-graph-card">
             <div class="graph-head">
               <h3>人物关系图</h3>
-              <div class="graph-style-switch" id="graphStyleSwitch">
-                <button type="button" class="graph-style-btn active" data-style="classic">经典</button>
-                <button type="button" class="graph-style-btn" data-style="realistic">写实线索板</button>
-                <button type="button" class="graph-style-btn" data-style="cartoon">卡通 Q 版</button>
+              <div class="head-actions">
+                <div class="graph-style-switch" id="graphStyleSwitch">
+                  <button type="button" class="graph-style-btn active" data-style="minimal">极简清爽</button>
+                  <button type="button" class="graph-style-btn" data-style="classic">经典</button>
+                  <button type="button" class="graph-style-btn" data-style="realistic">写实线索板</button>
+                  <button type="button" class="graph-style-btn" data-style="cartoon">卡通 Q 版</button>
+                </div>
+                <button type="button" class="btn ghost sm" id="btnGraphReset">重置排列</button>
               </div>
             </div>
+            <p class="graph-tip">按阵营分组平行排列，不用围成一圈。人物可拖动，关系线跟随移动；鼠标悬停连线看关系，点人物跳回章节。</p>
             <div id="worldGraph" class="world-graph"></div>
           </div>
           <div class="card"><h3>人物卡</h3><div id="worldCharacters" class="world-list"></div></div>

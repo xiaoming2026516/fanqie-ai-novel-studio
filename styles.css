@@ -233,8 +233,17 @@ input[type=checkbox]{accent-color:var(--brand);width:16px;height:16px}
 .graph-style-switch{display:flex;gap:6px}
 .graph-style-btn{border:1px solid var(--line);background:#fff;border-radius:14px;padding:4px 11px;font-size:11px;color:var(--ink-2);cursor:pointer}
 .graph-style-btn.active{background:var(--brand);border-color:var(--brand);color:#fff}
-.world-graph{min-height:360px;margin-top:10px;border:1px solid var(--line);border-radius:9px;background:radial-gradient(circle at 50% 45%,#fffdf8,#faf7f1)}
+.world-graph{min-height:230px;margin-top:10px;border:1px solid var(--line);border-radius:9px;background:#fff;overflow:hidden;touch-action:none}
 .world-graph svg{width:100%;height:auto;display:block}
+.graph-tip{font-size:11px;line-height:1.7;color:var(--ink-3);margin:8px 0 0}
+.world-graph .node{cursor:grab}
+.world-graph .node:active{cursor:grabbing}
+.world-graph .edge-line{cursor:help}
+.world-graph .node.mini rect{fill:#fff;stroke:#d7dce3;stroke-width:1.4}
+.world-graph .node.mini.virtual rect{stroke-dasharray:4 3;stroke:#aab2bd}
+.world-graph .node.mini text{font-size:12px;font-weight:600;fill:#414b57;text-anchor:middle;dominant-baseline:middle}
+.world-graph .node.mini text.role{font-size:9px;font-weight:400;fill:#98a0aa}
+.world-graph .edge-min{fill:none;stroke:#bcc4cf;stroke-width:1.6}
 .world-graph .edge{stroke:#a98d72;stroke-width:1.8;fill:none}
 .world-graph .edge-label rect{fill:#fffdf8;stroke:#d9c8b4;stroke-width:1}
 .world-graph .edge-label text{font-size:11px;font-weight:600;fill:#6b4f3a;text-anchor:middle;dominant-baseline:middle}
