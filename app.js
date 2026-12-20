@@ -1834,8 +1834,64 @@
     ].filter(Boolean).join('\n');
   }
 
+  function renderExportMode() {
+    const p = project();
+    const el = $('exportMode');
+    if (!el) return;
+    const total = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
+    if (isShort(p)) {
+      el.innerHTML = '<strong>当前作品：短故事</strong> · ' + esc(p.genre) + ' · ' + shortTierLabel(total) +
+        '（当前 ' + total.toLocaleString() + ' 字）→ 走「新建短故事 / 编辑邮箱内投」流程；包内是短故事清单与文案。';
+    } else {
+      el.innerHTML = '<strong>当前作品：长篇小说</strong> · ' + esc(p.channel) + ' / ' + esc(p.genre) +
+        '（当前 ' + total.toLocaleString() + ' 字）→ 走「创建新书 / 逐章发布 / 完本签约」流程；包内是长篇清单与文案。';
+    }
+    const badge = $('packKindBadge');
+    if (badge) badge.textContent = isShort(p) ? '短故事投稿包' : '长篇投稿包';
+    const desc = $('packDesc');
+    if (desc) desc.textContent = isShort(p)
+      ? '短故事专用：清单写「新建短故事 + 编辑邮箱内投」，自查按 8千—8万字与单篇完结；正文单篇成稿时直接复制 04_全书正文.txt。'
+      : '长篇专用：清单写「创建新书 + 逐章发布 + 完本签约」，含单章 ≥1000 字、标题格式与 15万/30万字门槛自查；不含短故事邮件内投步骤。';
+  }
+
+  function renderSubmissionRoutes() {
+    const box = $('submissionRoutes');
+    if (!box) return;
+    const p = project();
+    const rows = isShort(p) ? [
+      ['电脑端', 'fanqienovel.com → 作家专区 → 作品管理 → 短故事 → 新建短故事'],
+      ['手机端', '番茄作家助手 App → 作品 → 短故事 → 新建'],
+      ['字数档位', '超短 8千–2.49万字 / 中短 2.5万–8万字（按首次投稿字数判定）'],
+      ['成稿形式', '单篇完结；≤1万字单篇成稿，>1万字可分章'],
+      ['编辑内投', 'fanqiexiaoshuoduangushi@bytedance.com（3–5 工作日回复）'],
+      ['激励', '新媒体分成 10:0；超短 80–500+ / 中短 100–700+ 元每千字（当期公告为准）']
+    ] : [
+      ['电脑端', 'fanqienovel.com → 作家专区 → 作品管理 → 创建新书'],
+      ['手机端', '番茄作家助手 App → 作品 → 新书 → 新建'],
+      ['字数门槛', '完本签约 15 万或 30 万字（按主分类）；连载签约 2 万字起'],
+      ['成稿形式', '逐章发布，单章正文 ≥ 1000 字，标题用「第X章 标题」'],
+      ['新人限制', 'Lv.0/Lv.1 新建作品只能走完本 / 半连载签约'],
+      ['变现', '签约后按广告听读分成；打赏扣渠道费后作者 70%；未签约无稿费']
+    ];
+    box.innerHTML = rows.map(r => '<div class="kv"><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>').join('');
+  }
+
+  function renderPackPreview() {
+    const el = $('packPreview');
+    if (!el) return;
+    const p = project();
+    if (!p.chapters.length) {
+      el.textContent = '还没有章节。生成分章规划后，这里会显示投稿包 00_投稿清单.txt 的完整内容。';
+      return;
+    }
+    el.textContent = submissionManifestText(p);
+  }
+
   function renderExport() {
     const p = project();
+    renderExportMode();
+    renderSubmissionRoutes();
+    renderPackPreview();
     $('infoPreview').textContent = infoCard(p);
     const total = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
     const badChapters = p.chapters.filter(c => countWords(c.content) > 0 && countWords(c.content) < 1000).length;
@@ -2167,12 +2223,9 @@
     ].join('\n');
   }
 
-  function buildSubmissionFiles(p, cover) {
+  // 长篇 / 短故事各一套投稿步骤，供投稿包与页面预览共用
+  function submissionSteps(p) {
     const total = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
-    const syn2 = pickSynopsis(p.synopsis);
-    const root = (p.title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '-投稿包';
-    const files = [];
-
     const commonTail = [
       '',
       '【合规提醒（重要）】',
@@ -2206,10 +2259,10 @@
       '[ ] 阅读标签与内容标签分别勾选，宁少勿滥'
     ].concat(commonTail);
     const longSteps = [
-      '【投稿步骤（电脑端）】',
+      '【长篇投稿步骤（电脑端）】',
       '1. 打开 fanqienovel.com → 登录 → 进入「作家专区 / 作品中心」',
-      '2. 作品管理 → 创建新书 → 填写书名、分类、简介（用包内 01_简介.txt）',
-      '3. 上传封面（用包内 封面.jpg，若无则说明文件请自行制作，需 <5MB）',
+      '2. 作品管理 → 创建新书 → 填写书名、分类、简介（用包内 01_简介.txt / 05_投稿文案.txt）',
+      '3. 上传封面（用包内封面图，需 <5MB）',
       '4. 勾选阅读标签与内容标签（见 02_标签方案.txt）',
       '5. 创建作品后进入章节管理 → 逐章新建 → 从 03_分章正文/ 按顺序复制粘贴',
       '   · 文件名已按章号排序，复制时连同章节标题一起贴入',
@@ -2224,19 +2277,24 @@
       '[ ] 单章正文 ≥ 1000 字',
       '[ ] 标题格式统一为「第X章 标题」',
       '[ ] 无重复段落、无 AI 高频词堆砌',
-      '[ ] 字数达到主分类的签约门槛',
+      '[ ] 字数达到主分类的签约门槛（完本 15 万或 30 万字）',
       '[ ] 简介只保留一版（推荐版本二·情绪型），删掉「版本一/二/三」字样'
     ].concat(commonTail);
-    const steps = (isShort(p) ? shortSteps : longSteps).join('\n');
+    return (isShort(p) ? shortSteps : longSteps).join('\n');
+  }
 
-    const manifest = [
+  // 轻量清单文本：只含步骤与文件说明，不拼正文，页面预览不会卡
+  function submissionManifestText(p) {
+    const total = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
+    return [
       '='.repeat(40),
+      '投稿包类型：' + (isShort(p) ? '短故事投稿包' : '长篇投稿包'),
       '书名：' + (p.title || '（待定）'),
       '频道 / 分类：' + p.channel + ' / ' + p.genre,
       '规模：' + p.chapters.length + ' 章 / ' + total.toLocaleString() + ' 字',
       '一句话卖点：' + (p.hook || '（待定）'),
       '='.repeat(40),
-      steps,
+      submissionSteps(p),
       '='.repeat(40),
       '包内文件说明：',
       '  00_投稿清单.txt     本文件',
@@ -2248,6 +2306,16 @@
       '  封面.jpg / 封面说明.txt',
       '  工程.json           原始工程，可导回工坊继续修改（不含 API Key）'
     ].join('\n');
+  }
+
+  function buildSubmissionFiles(p, cover) {
+    const total = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
+    const syn2 = pickSynopsis(p.synopsis);
+    const packKind = isShort(p) ? '短故事投稿包' : '长篇投稿包';
+    const root = (p.title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '-' + packKind;
+    const files = [];
+
+    const manifest = submissionManifestText(p);
 
     files.push({ name: root + '/00_投稿清单.txt', data: manifest });
     files.push({ name: root + '/01_简介.txt', data: syn2 + '\n' });
@@ -2302,7 +2370,8 @@
       const cover = await readCover($('packCover').files[0]);
       const files = buildSubmissionFiles(p, cover);
       const blob = SimpleZip.makeZip(files);
-      const name = (p.title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '-投稿包.zip';
+      const packKind = isShort(p) ? '短故事投稿包' : '长篇投稿包';
+      const name = (p.title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '-' + packKind + '.zip';
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url; a.download = name;
@@ -2641,7 +2710,8 @@
   window.FanqieShort = {
     isShort: isShort, shortTierLabel: shortTierLabel, shortChapterCount: shortChapterCount,
     shortWritingMode: shortWritingMode, applyChannelPreset: applyChannelPreset,
-    packTags: packTags, submissionPitch: submissionPitch, buildSubmissionFiles: buildSubmissionFiles,
+    packTags: packTags, submissionPitch: submissionPitch, submissionSteps: submissionSteps,
+    submissionManifestText: submissionManifestText, buildSubmissionFiles: buildSubmissionFiles,
     infoCard: infoCard, SHORT_WORD_MIN: SHORT_WORD_MIN, SHORT_ULTRA_MAX: SHORT_ULTRA_MAX,
     SHORT_WORD_MAX: SHORT_WORD_MAX, SHORT_SINGLE_MAX: SHORT_SINGLE_MAX
   };

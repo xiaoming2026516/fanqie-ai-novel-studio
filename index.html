@@ -299,11 +299,13 @@
           </div>
         </div>
 
+        <div class="notice info" id="exportMode"></div>
+
         <div class="card pack-card">
           <div class="pack-head">
             <div>
-              <h3>一键打包投稿包 <span class="pack-badge">推荐</span></h3>
-              <p class="pack-desc">自动整理成可直接照着投稿的文件夹：投稿清单 + 标签方案 + 逐章正文 + 全书正文 + 简介 + 投稿文案（含编辑邮箱邮件标题/正文），一个 ZIP 全部打包。你在作家后台按清单复制粘贴即可；短故事包会按超短/中短档位给出对应步骤。</p>
+              <h3>一键打包投稿包 <span class="pack-badge" id="packKindBadge">长篇投稿包</span></h3>
+              <p class="pack-desc" id="packDesc"></p>
             </div>
           </div>
           <div class="pack-row">
@@ -328,20 +330,20 @@
             <div id="selfCheck" class="check-list"></div>
           </div>
           <div class="card">
-            <h3>投稿路径速查</h3>
-            <div class="kv"><span>电脑端</span><b>fanqienovel.com → 注册 → 作家专区 → 作品管理 → 创建新书</b></div>
-            <div class="kv"><span>手机端</span><b>番茄作家助手 App → 作品 / 短故事 → 新建</b></div>
-            <div class="kv"><span>短故事内投</span><b>fanqiexiaoshuoduangushi@bytedance.com（3–5 工作日回复）</b></div>
-            <div class="kv"><span>短故事字数</span><b>超短 8千–2.49万字 / 中短 2.5万–8万字；按首次投稿字数判定</b></div>
-            <div class="kv"><span>章节要求</span><b>长篇单章正文 ≥ 1000 字，标题用「第X章 标题」；短故事可单篇完结</b></div>
-            <div class="kv"><span>新人门槛</span><b>Lv.0/Lv.1 新书只能完本签约，15 万或 30 万字后整书审核</b></div>
-            <div class="kv"><span>变现</span><b>签约后按广告听读分成；打赏扣渠道费后作者 70%；未签约无稿费</b></div>
+            <h3>投稿路径速查（按当前作品切换）</h3>
+            <div id="submissionRoutes"></div>
           </div>
         </div>
 
         <div class="card">
           <h3>投稿信息卡预览</h3>
           <pre id="infoPreview" class="info-preview"></pre>
+        </div>
+
+        <div class="card">
+          <h3>投稿包清单预览（00_投稿清单.txt 的实际内容）</h3>
+          <p class="muted">这里会随频道切换显示长篇或短故事两套投稿步骤；生成 ZIP 时打包的就是这份清单。</p>
+          <pre id="packPreview" class="info-preview"></pre>
         </div>
       </section>
 
