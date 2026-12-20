@@ -747,7 +747,7 @@
   function renderStudio() {
     const p = project();
     $('f-writerPrefs').value = p.writerPrefs || '';
-    $('reviewReport').textContent = p.reviewReport || '还没有看稿报告。点「看本章」或「看全书」开始。';
+    $('reviewReport').textContent = p.reviewReport || '还没有看稿报告。点「看本章」「看全书」或「看区间」开始。';
     $('humanReport').textContent = p.humanReport || '点「检查本章」统计 AI 高频词与重复表达。';
   }
 
@@ -783,6 +783,7 @@
   async function runReview(scope) {
     if (!assertReady()) return;
     const p = project();
+    if (scope === 'range') { return runRangeReview(p); }
     let heading, material, structure;
     if (scope === 'chapter') {
       const c = currentChapter(p);
@@ -840,6 +841,123 @@
       toast('看稿报告已生成（原文未改动）');
     } catch (e) { toast('看稿失败：' + e.message, true); }
     finally { setBusy(false); hideLoading(); }
+  }
+
+  const RANGE_BATCH_SYSTEM = [
+    '你是资深中文网文签约编辑，熟悉番茄小说的读者偏好、签约审核与 AI 内容治理规则。',
+    '这是"区间看稿"的一批。你只输出本批的审稿发现，绝不改写原文，不输出解释或元话语。',
+    '报告必须具体到词句或段落位置，重点发现跨章复读、重复段落、句式卡带、伏笔矛盾与爽点断档。',
+    '尊重作者已声明的写作偏好，不要把偏好本身当成问题。'
+  ].join('\n');
+
+  const RANGE_BATCH_STRUCTURE = [
+    '1. 本批一句话结论',
+    '2. 本批最值得保留的优点（引用原文短句，最多3条）',
+    '3. 本批必须修改的问题（指出章号与具体词句，最多5条）',
+    '4. 本批 AI 痕迹与跨章复读（列出具体套语、重复句式或重复段落及所在章）',
+    '5. 本批爽点与钩子（节奏是否掉档、章末钩子是否有力）'
+  ].join('\n');
+
+  const RANGE_FINAL_STRUCTURE = [
+    '1. 整体判断（一句话）',
+    '2. 本区间开篇吸引力与主线推进',
+    '3. 人物弧光与伏笔（含伏笔矛盾、回收情况）',
+    '4. 爽点与节奏分布（指出掉点章号）',
+    '5. AI 痕迹与跨章复读（列出具体词句及所在章）',
+    '6. 签约风险与优先修改清单（按急迫程度排序）'
+  ].join('\n');
+
+  function splitRangeBatches(chapters, maxChars) {
+    const batches = [];
+    let cur = [], size = 0;
+    for (let i = 0; i < chapters.length; i++) {
+      const c = chapters[i];
+      const body = String(c.content || '');
+      const block = '第' + (i + 1) + '章《' + (c.title || '') + '》\n' + body;
+      if (cur.length && size + block.length > maxChars) {
+        batches.push(cur.join('\n\n')); cur = []; size = 0;
+      }
+      cur.push(block); size += block.length;
+    }
+    if (cur.length) batches.push(cur.join('\n\n'));
+    return batches;
+  }
+
+  async function runRangeReview(p) {
+    const total = p.chapters.length;
+    if (!total) { toast('还没有章节可看', true); return; }
+    let from = parseInt($('f-reviewFrom').value, 10);
+    let to = parseInt($('f-reviewTo').value, 10);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || from < 1 || to < 1) {
+      toast('请填写有效的起止章号', true); return;
+    }
+    from = Math.max(1, Math.floor(from));
+    to = Math.min(total, Math.floor(to));
+    if (from > to) { toast('起始章不能大于结束章', true); return; }
+    if (to - from + 1 > 100) {
+      to = from + 99;
+      toast('单次最多看 100 章，已按第 ' + from + '—' + to + ' 章处理', true);
+      $('f-reviewTo').value = to;
+    }
+    const picked = p.chapters.slice(from - 1, to);
+    const batches = splitRangeBatches(picked, 16000);
+    const totalBatches = batches.length;
+    const partials = [];
+
+    setBusy(true);
+    try {
+      for (let i = 0; i < totalBatches; i++) {
+        showLoading('区间精读：第 ' + (i + 1) + '/' + totalBatches + ' 批（第 ' + (from + i) + ' 章起）……', true);
+        let full = '';
+        const heading = '第 ' + from + ' 章至第 ' + to + ' 章（共 ' + (to - from + 1) + ' 章）第 ' + (i + 1) + '/' + totalBatches + ' 批全文';
+        const out = await callLLM(RANGE_BATCH_SYSTEM, [
+          reviewHead(p),
+          '',
+          '【看稿范围】' + heading,
+          '',
+          '【本批原文材料（全文）】',
+          batches[i],
+          '',
+          '请严格按下面结构输出本批审稿发现：',
+          RANGE_BATCH_STRUCTURE
+        ].join('\n'), {
+          maxTokens: 2400,
+          onChunk: (d) => { full += d; }
+        });
+        partials.push('【第 ' + (i + 1) + ' 批】\n' + (out || full).trim());
+        $('reviewReport').textContent = '已完成 ' + (i + 1) + ' / ' + totalBatches + ' 批全文精读，正在汇总……\n\n' + partials.join('\n\n');
+      }
+
+      showLoading('正在汇总区间审稿报告……', true);
+      let finalFull = '';
+      const out = await callLLM(REVIEW_SYSTEM, [
+        reviewHead(p),
+        '',
+        '【看稿范围】第 ' + from + ' 章至第 ' + to + ' 章（共 ' + (to - from + 1) + ' 章，分 ' + totalBatches + ' 批全文精读）',
+        '',
+        '【分批审稿发现】',
+        partials.join('\n\n'),
+        '',
+        '请把上面的分批发现去重、合并成一份完整的区间审稿报告，严格按下面结构输出：',
+        RANGE_FINAL_STRUCTURE,
+        '',
+        '汇总要求：合并同类问题，按急迫程度排序；指出具体章号与原文短句；重点覆盖跨章复读、伏笔矛盾与节奏掉点。'
+      ].join('\n'), {
+        maxTokens: 3500,
+        onChunk: (d) => {
+          finalFull += d;
+          $('reviewReport').textContent = finalFull;
+        }
+      });
+      p.reviewReport = (out || finalFull).trim();
+      $('reviewReport').textContent = p.reviewReport;
+      saveState();
+      toast('区间看稿报告已生成（第 ' + from + '—' + to + ' 章，原文未改动）');
+    } catch (e) {
+      toast('区间看稿失败：' + e.message, true);
+    } finally {
+      setBusy(false); hideLoading();
+    }
   }
 
   function humanCheck() {
@@ -3298,6 +3416,7 @@
     $('btnClearPrefs').addEventListener('click', () => { $('f-writerPrefs').value = ''; savePrefs(); });
     $('btnReviewChapter').addEventListener('click', () => runReview('chapter'));
     $('btnReviewBook').addEventListener('click', () => runReview('book'));
+    $('btnReviewRange').addEventListener('click', () => runReview('range'));
     $('btnHumanCheck').addEventListener('click', humanCheck);
     $('btnCopyReport').addEventListener('click', () => {
       const text = $('reviewReport').textContent.trim();

@@ -443,7 +443,15 @@
             <button class="btn accent sm" id="btnReviewChapter">看本章</button>
             <button class="btn ghost sm" id="btnReviewBook">看全书</button>
           </div>
-          <pre id="reviewReport" class="info-preview report-box">还没有看稿报告。点「看本章」或「看全书」开始。</pre>
+          <div class="review-range">
+            <span class="review-range-label">看区间</span>
+            <label class="mini-field">第 <input type="number" id="f-reviewFrom" min="1" value="1" aria-label="起始章"> 章</label>
+            <span class="review-range-dash">至</span>
+            <label class="mini-field">第 <input type="number" id="f-reviewTo" min="1" value="10" aria-label="结束章"> 章</label>
+            <button class="btn ghost sm" id="btnReviewRange">看区间</button>
+            <em class="review-range-hint">单次最多 100 章 · 按全文分批精读</em>
+          </div>
+          <pre id="reviewReport" class="info-preview report-box">还没有看稿报告。点「看本章」「看全书」或「看区间」开始。</pre>
         </div>
 
         <div class="card">
