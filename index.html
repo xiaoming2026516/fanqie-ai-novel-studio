@@ -281,6 +281,28 @@
             </div>
           </div>
         </div>
+
+        <div class="card humanize-card">
+          <div class="humanize-head">
+            <div>
+              <h3>人工感改写（降 AI 特征）</h3>
+              <p class="muted">把朱雀标红的段落粘进来，留空则改写当前章节全文。只换写法，不改剧情、人物、数字和关键设定。生成后先对照，再决定是否替换。</p>
+            </div>
+            <div class="head-actions">
+              <button class="btn ghost sm" id="btnHumanizeUndo">撤销本次改写</button>
+            </div>
+          </div>
+          <div class="humanize-meta"><span id="humanizeChapterHint"></span><span id="humanizeBackupHint"></span></div>
+          <textarea id="f-humanizeInput" class="humanize-input" rows="5" placeholder="粘贴检测报告里标红的片段（建议 300—2000 字）；留空 = 改写当前章节全文"></textarea>
+          <div class="humanize-actions">
+            <button class="btn primary" id="btnHumanizeRun">生成改写版</button>
+            <button class="btn accent" id="btnHumanizeApply" disabled>替换到章节</button>
+            <button class="btn ghost" id="btnHumanizeCopy" disabled>复制改写版</button>
+            <button class="btn ghost" id="btnHumanizeExport" disabled>导出对照 TXT</button>
+          </div>
+          <div id="humanizeStatus" class="humanize-status">结果不会自动覆盖原稿；替换前可随时放弃。</div>
+          <pre id="humanizeResult" class="humanize-result">还没有改写结果。</pre>
+        </div>
       </section>
 
       <!-- ⑤ 投稿导出 -->

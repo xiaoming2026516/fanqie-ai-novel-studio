@@ -2120,8 +2120,148 @@
     toast('已撤销，原文已恢复');
   }
 
+  /* ---------- 人工感改写（朱雀标红段落 / 整章） ---------- */
+  function humanizeSource() {
+    const p = project();
+    const c = currentChapter(p);
+    const pasted = $('f-humanizeInput').value.trim();
+    if (!c) return null;
+    return { p: p, c: c, source: pasted || String(c.content || '').trim(), pasted: !!pasted };
+  }
+
+  function humanizeSystem(p, c) {
+    return baseSystem(p) + channelGuide(p) +
+      '\n你现在只做一件事：把这段中文小说正文改写得更像人写的，供 AI 检测复查。' +
+      '\n硬要求：' +
+      '\n1. 剧情、人物、结局、专有名词、数字、关键设定与台词信息一律不得改动；只换写法。' +
+      '\n2. 拆掉整齐的模板句式：不要连续使用“跟……似的”“像……一样”，不要“一，……二，……”式的机械罗列，不要每段都用总结句收尾。' +
+      '\n3. 句子长短要参差：穿插短句、口语停顿、人物的小动作和可触摸的细节；对话可以更不规整，有插话和欲言又止。' +
+      '\n4. 少用或不用：仿佛、似乎、这一刻、他知道、不由得、空气仿佛凝固、眼神复杂、意味深长。' +
+      '\n5. 保留原有场景顺序和段落节奏；总字数与原文相差不超过 15%。' +
+      '\n6. 只输出改写后的正文，不要标题、序号、说明或批注；段落之间空一行。';
+  }
+
+  function replaceHumanized(content, oldText, newText) {
+    if (!oldText) return null;
+    if (content.indexOf(oldText) >= 0) return content.replace(oldText, newText);
+    try {
+      const pattern = Array.from(oldText)
+        .map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+        .join('\\s*');
+      const re = new RegExp(pattern);
+      if (re.test(content)) return content.replace(re, newText);
+    } catch (e) { /* 忽略非法正则，返回未匹配 */ }
+    return null;
+  }
+
+  function renderHumanize() {
+    const p = project();
+    const c = currentChapter(p);
+    $('humanizeChapterHint').textContent = c
+      ? '当前章节：' + c.title + '（' + countWords(c.content).toLocaleString() + ' 字）'
+      : '请先选中一个有正文的章节';
+    const b = p.humanizeBackup;
+    $('humanizeBackupHint').textContent = b ? ('可撤销：' + b.title + ' · ' + b.time) : '暂无改写记录';
+    $('btnHumanizeUndo').disabled = !b;
+  }
+
+  async function runHumanize() {
+    if (!assertReady()) return;
+    const src = humanizeSource();
+    if (!src) { toast('请先选中一个有正文的章节', true); return; }
+    if (!src.source) { toast('当前章节没有正文可改写', true); return; }
+    setBusy(true);
+    showLoading('正在做人工感改写，保留原剧情与设定……', true);
+    try {
+      const user = [
+        '【改写对象】' + (src.pasted ? '粘贴的检测标红片段（如能匹配当前章节，将只替换该片段）' : '当前章节全文'),
+        '章节：' + src.c.title,
+        '冲突：' + (src.c.conflict || '无'),
+        '爽点：' + (src.c.payoff || '无'),
+        '',
+        '【原文】',
+        src.source
+      ].join('\n');
+      const out = await callLLM(humanizeSystem(src.p, src.c), user, { maxTokens: 8000 });
+      const text = String(out || '').trim();
+      if (!text) { toast('模型没有返回改写结果', true); return; }
+      state.humanizeDraft = {
+        chapterId: src.c.id,
+        source: src.source,
+        rewritten: text,
+        pasted: src.pasted,
+        at: Date.now()
+      };
+      $('humanizeResult').textContent = text;
+      $('humanizeStatus').textContent = '已生成改写版：' + countWords(src.source).toLocaleString() + ' 字 → ' + countWords(text).toLocaleString() + ' 字。请通读后再决定是否替换。';
+      $('btnHumanizeApply').disabled = false;
+      $('btnHumanizeCopy').disabled = false;
+      $('btnHumanizeExport').disabled = false;
+      toast('人工感改写完成，请先看对照再替换');
+    } catch (e) {
+      $('humanizeStatus').textContent = '改写失败：' + e.message;
+      toast('改写失败：' + e.message, true);
+    } finally { setBusy(false); hideLoading(); }
+  }
+
+  function applyHumanize() {
+    const d = state.humanizeDraft;
+    if (!d) { toast('请先生成改写版', true); return; }
+    const p = project();
+    const c = p.chapters.find(x => x.id === d.chapterId);
+    if (!c) { toast('章节已不存在', true); return; }
+    const before = String(c.content || '');
+    const after = d.pasted ? replaceHumanized(before, d.source, d.rewritten) : (before.trim() ? d.rewritten : null);
+    if (!after) { toast('当前章节里找不到这段原文，请确认粘贴内容与章节正文一致', true); return; }
+    p.humanizeBackup = {
+      chapterId: c.id,
+      title: c.title,
+      content: before,
+      at: Date.now(),
+      time: new Date().toLocaleString('zh-CN', { hour12: false }),
+      pasted: d.pasted
+    };
+    c.content = after;
+    c.words = countWords(after);
+    saveState();
+    renderWrite(); renderExport(); renderProjects(); renderHumanize();
+    toast('已替换到章节，可点「撤销本次改写」恢复');
+  }
+
+  function undoHumanize() {
+    const p = project();
+    const b = p.humanizeBackup;
+    if (!b) { toast('没有可撤销的人工感改写', true); return; }
+    const c = p.chapters.find(x => x.id === b.chapterId);
+    if (c) { c.content = b.content; c.words = countWords(b.content); }
+    p.humanizeBackup = null;
+    saveState();
+    renderWrite(); renderExport(); renderHumanize();
+    toast('已恢复改写前正文');
+  }
+
+  function exportHumanizeCompare() {
+    const d = state.humanizeDraft;
+    if (!d) { toast('请先生成改写版', true); return; }
+    const text = [
+      '人工感改写对照',
+      '生成时间：' + new Date(d.at).toLocaleString('zh-CN', { hour12: false }),
+      '模式：' + (d.pasted ? '粘贴片段' : '整章'),
+      '字数：' + countWords(d.source).toLocaleString() + ' → ' + countWords(d.rewritten).toLocaleString(),
+      '',
+      '===== 改写前 =====',
+      d.source,
+      '',
+      '===== 改写后 =====',
+      d.rewritten,
+      '',
+      '提示：检测结果只是概率参考。请用同一平台复测，并保留这份对照作为创作记录。'
+    ].join('\n');
+    download('人工感改写对照-' + new Date(d.at).toISOString().slice(0, 10) + '.txt', text);
+  }
+
   function renderAll() {
-    renderProjects(); renderSetup(); renderOutline(); renderWrite(); renderExport(); renderRevise(); renderStudio(); renderWorld();
+    renderProjects(); renderSetup(); renderOutline(); renderWrite(); renderExport(); renderRevise(); renderHumanize(); renderStudio(); renderWorld();
   }
 
   /* ---------- 导出 ---------- */
@@ -2889,6 +3029,15 @@
     });
     $('btnReviseSend').addEventListener('click', applyRevision);
     $('btnReviseUndo').addEventListener('click', undoRevision);
+    $('btnHumanizeRun').addEventListener('click', runHumanize);
+    $('btnHumanizeApply').addEventListener('click', applyHumanize);
+    $('btnHumanizeCopy').addEventListener('click', () => {
+      const d = state.humanizeDraft;
+      if (!d) { toast('请先生成改写版', true); return; }
+      copyText(d.rewritten, '改写版已复制');
+    });
+    $('btnHumanizeExport').addEventListener('click', exportHumanizeCompare);
+    $('btnHumanizeUndo').addEventListener('click', undoHumanize);
     $('f-reviseInstruction').addEventListener('keydown', e => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') applyRevision();
     });
@@ -2966,7 +3115,17 @@
     detectPlainText: detectPlainText, detectChunks: detectChunks, buildDetectFiles: buildDetectFiles,
     exportDetectPack: exportDetectPack, DETECT_MAX: DETECT_MAX, DETECT_MIN: DETECT_MIN,
     exportDetectDocxPack: exportDetectDocxPack, deskSignature: deskSignature,
-    loadDesk: loadDesk, DESK_KEY: DESK_KEY
+    loadDesk: loadDesk, DESK_KEY: DESK_KEY,
+    runHumanize: runHumanize, applyHumanize: applyHumanize, undoHumanize: undoHumanize,
+    replaceHumanized: replaceHumanized, renderHumanize: renderHumanize,
+    setHumanizeDraft: function (source, rewritten, pasted, chapterId) {
+      const c = currentChapter(project());
+      state.humanizeDraft = { chapterId: chapterId || (c && c.id), source: source, rewritten: rewritten, pasted: !!pasted, at: Date.now() };
+      $('humanizeResult').textContent = rewritten;
+      $('btnHumanizeApply').disabled = false;
+      $('btnHumanizeCopy').disabled = false;
+      $('btnHumanizeExport').disabled = false;
+    }
   };
 
   bind();
