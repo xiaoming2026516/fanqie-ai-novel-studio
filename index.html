@@ -600,14 +600,6 @@
         <input id="s-temp" type="range" min="0.2" max="1.2" step="0.05">
       </label>
       <label class="check-field"><input id="s-stream" type="checkbox"> 流式输出（逐字显示）</label>
-      <details class="detect-more" id="slotSection">
-        <summary>多模型分工（可选）— 让不同环节用不同模型</summary>
-        <div class="notice info" style="margin:8px 0 12px">
-          默认所有环节都用上方的主模型。开启某个环节后，该环节会改用你填的模型；未开启的环节不受影响。
-          例：大纲用 DeepSeek、正文用 GPT、看稿用 Gemini。留空 API Key 则沿用主模型的 Key。
-        </div>
-        <div id="slotList"></div>
-      </details>
       <div class="notice info">
         直接双击 index.html 也能用，但需要服务商允许浏览器跨域。更稳妥的方式：在项目目录执行
         <code>node server.mjs</code>，然后打开 <code>http://127.0.0.1:8787</code>，请求会经本机代理转发，规避跨域问题。

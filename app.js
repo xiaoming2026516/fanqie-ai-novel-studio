@@ -39,23 +39,13 @@
 
   const AI_WORDS = ['仿佛', '似乎', '不禁', '缓缓', '微微', '不由得', '深吸一口气', '眼神一凛', '嘴角勾起', '空气仿佛凝固', '一系列', '综上所述', '值得注意的是'];
 
-  // 五个环节档位：未启用则一律回落到上面的默认模型，保证升级后原行为不变
-  const SLOT_DEFS = [
-    { id: 'plan', name: '规划 / 大纲', hint: '书名、简介、大纲、分章规划' },
-    { id: 'write', name: '正文写作', hint: '写章、短篇成稿、续写' },
-    { id: 'polish', name: '精修 / 改写', hint: '去 AI 味精修、全文修订、人工感改写' },
-    { id: 'review', name: '看稿 / 审校', hint: '看本章/全书/区间、AI 复盘' },
-    { id: 'extract', name: '世界观抽取', hint: '设定基线、逐章增量抽取' }
-  ];
-
   const defaultSettings = {
     baseUrl: 'https://api.deepseek.com/v1',
     model: 'deepseek-chat',
     apiKey: '',
     temperature: 0.85,
     stream: true,
-    worldGraphStyle: 'minimal',
-    modelSlots: {}
+    worldGraphStyle: 'minimal'
   };
 
   function uid() { return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
@@ -202,41 +192,26 @@
   }
 
   /* ---------- LLM 调用 ---------- */
-  // 按环节档位解析模型配置；未启用或未配置则回落到默认模型，保证原有行为不变
-  function resolveSlot(slot) {
-    const s = state.settings;
-    const cfg = slot && s.modelSlots && s.modelSlots[slot];
-    if (cfg && cfg.enabled && cfg.model) {
-      return {
-        baseUrl: cfg.baseUrl || s.baseUrl,
-        model: cfg.model,
-        apiKey: cfg.apiKey || s.apiKey
-      };
-    }
-    return { baseUrl: s.baseUrl, model: s.model, apiKey: s.apiKey };
-  }
-
   async function callLLM(system, user, options) {
     options = options || {};
     const s = state.settings;
-    const prof = resolveSlot(options.slot);
     const useProxy = location.port === '8787';
     const url = useProxy
       ? '/api/chat'
-      : String(prof.baseUrl || '').replace(/\/$/, '') + '/chat/completions';
+      : String(s.baseUrl || '').replace(/\/$/, '') + '/chat/completions';
     const headers = { 'Content-Type': 'application/json' };
     if (useProxy) {
-      headers['x-api-key'] = prof.apiKey || '';
-      headers['x-base-url'] = prof.baseUrl || '';
+      headers['x-api-key'] = s.apiKey || '';
+      headers['x-base-url'] = s.baseUrl || '';
     } else {
-      headers['Authorization'] = 'Bearer ' + (prof.apiKey || '');
+      headers['Authorization'] = 'Bearer ' + (s.apiKey || '');
     }
     const stream = !!(s.stream && options.onChunk);
 
     // 单次请求：返回 { text, finish }，finish 为 finish_reason（length 表示被 token 上限截断）
     async function request(messages) {
       const body = {
-        model: prof.model,
+        model: s.model,
         messages,
         temperature: options.temperature == null ? s.temperature : options.temperature,
         stream
@@ -418,7 +393,7 @@
     setBusy(true); showLoading('正在构思书名……');
     try {
       const out = await callLLM(baseSystem(p) + channelGuide(p),
-        '请给出 10 个书名候选，每行一个，不要编号和解释。要求：20 字以内，含核心类型词，有冲突感或反差感，避免生僻字，避免与知名作品重名。', { slot: 'plan' });
+        '请给出 10 个书名候选，每行一个，不要编号和解释。要求：20 字以内，含核心类型词，有冲突感或反差感，避免生僻字，避免与知名作品重名。', {});
       $('titleText').textContent = out;
       $('titleCard').hidden = false;
       p.titleOptions = out;
@@ -444,7 +419,7 @@
         '正文',
         '每个版本都要包含：主角身份与处境、最吸引人的核心冲突或爽点、一句戛然而止的钩子。',
         '不要写成情节流水账，不要剧透结局，不要任何说明文字。'
-      ].join('\n'), { slot: 'plan' });
+      ].join('\n'), {});
       $('synopsisText').textContent = out;
       $('synopsisCard').hidden = false;
       p.synopsis = out;
@@ -491,7 +466,7 @@
         '## 风险提示',
         '列出本设定可能存在的同质化、逻辑或合规风险 2—3 条。'
       ];
-      const out = await callLLM(baseSystem(p) + channelGuide(p), (isShort(p) ? shortOutline : longOutline).join('\n'), { maxTokens: 3000, slot: 'plan' });
+      const out = await callLLM(baseSystem(p) + channelGuide(p), (isShort(p) ? shortOutline : longOutline).join('\n'), { maxTokens: 3000 });
       $('f-outline').value = out;
       p.outline = out;
       saveState();
@@ -546,7 +521,7 @@
           '',
           '【故事大纲】',
           p.outline.slice(0, 8000)
-        ].filter(Boolean).join('\n'), { maxTokens: 8000, slot: 'plan' });
+        ].filter(Boolean).join('\n'), { maxTokens: 8000 });
         const arr = parseJsonArray(out);
         arr.slice(0, count).forEach((c, i) => {
           const no = firstNo + i;
@@ -634,7 +609,6 @@
       let full = '';
       const out = await callLLM(system, user, {
         maxTokens: Math.min(8000, Math.round(target * 2.2)),
-        slot: 'write',
         onChunk: quiet ? null : (d) => {
           full += d;
           $('f-content').value = full;
@@ -701,7 +675,6 @@
         let streamed = '';
         const seg = await callLLM(system, user, {
           maxTokens: Math.min(8000, Math.round(want * 2.4)),
-          slot: 'write',
           onChunk: quiet ? null : (d) => {
             streamed += d;
             $('f-content').value = full + streamed;
@@ -755,7 +728,6 @@
         ].join('\n'),
         {
           maxTokens: 8000,
-          slot: 'polish',
           onChunk: (d) => {
             full += d;
             $('f-content').value = full;
@@ -794,7 +766,6 @@
         '只输出续写部分，不要重复原文，不要任何说明。'
       ].join('\n'), {
         maxTokens: 2500,
-        slot: 'write',
         onChunk: (d) => { full += d; }
       });
       c.content = prev + '\n' + (out || full).trim();
@@ -893,7 +864,6 @@
         structure
       ].join('\n'), {
         maxTokens: 7000,
-        slot: 'review',
         complete: true,
         onTruncated: () => { didTruncate = true; },
         onChunk: (d) => {
@@ -999,7 +969,6 @@
           RANGE_BATCH_STRUCTURE
         ].join('\n'), {
           maxTokens: 4000,
-          slot: 'review',
           complete: true,
           onChunk: (d) => { full += d; }
         });
@@ -1023,7 +992,6 @@
         '汇总要求：合并同类问题，按急迫程度排序；指出具体章号与原文短句；重点覆盖跨章复读、伏笔矛盾与节奏掉点。'
       ].join('\n'), {
         maxTokens: 7000,
-        slot: 'review',
         complete: true,
         onTruncated: () => { didTruncate = true; },
         onChunk: (d) => {
@@ -1276,7 +1244,7 @@
     }
     if (!quiet) { setBusy(true); showLoading('正在从作品设定生成世界观基线……', true); }
     try {
-      const out = await callLLM(SETUP_SYSTEM, setupUserText(p), { maxTokens: 3200, temperature: 0.2, slot: 'extract' });
+      const out = await callLLM(SETUP_SYSTEM, setupUserText(p), { maxTokens: 3200, temperature: 0.2 });
       const data = parseJsonObject(out);
       if (!p.worldIndex) p.worldIndex = emptyWorldIndex();
       const w = p.worldIndex;
@@ -1316,7 +1284,7 @@
         '【章节标题】' + normText(c.title),
         '【本章正文】',
         String(c.content).slice(0, 9000)
-      ].join('\n'), { maxTokens: 2200, temperature: 0.2, slot: 'extract' });
+      ].join('\n'), { maxTokens: 2200, temperature: 0.2 });
       const data = parseJsonObject(out);
       if (!p.worldIndex) p.worldIndex = emptyWorldIndex();
       mergeWorldIndex(p.worldIndex, data, index + 1, c.id, c.title);
@@ -2300,7 +2268,7 @@
           c.content || ''
         ].join('\n');
         try {
-          const out = await callLLM(system, user, { maxTokens: 8000, slot: 'polish' });
+          const out = await callLLM(system, user, { maxTokens: 8000 });
           const text = String(out || '').trim();
           if (text) {
             c.content = text;
@@ -2397,7 +2365,7 @@
         '【原文】',
         src.source
       ].join('\n');
-      const out = await callLLM(humanizeSystem(src.p, src.c), user, { maxTokens: 8000, slot: 'polish' });
+      const out = await callLLM(humanizeSystem(src.p, src.c), user, { maxTokens: 8000 });
       const text = String(out || '').trim();
       if (!text) { toast('模型没有返回改写结果', true); return; }
       state.humanizeDraft = {
@@ -2623,7 +2591,7 @@
         '指出哪些伏笔该收、怎么在下一章自然回收。',
         '最后一行给一句「下一步只改章纲的第几章」。',
         '', '【伏笔表】\n' + fore, '', '【最近章节】\n' + sample
-      ].join('\n'), { maxTokens: 1800, slot: 'review' });
+      ].join('\n'), { maxTokens: 1800 });
       p.loopReport = String(out || '').trim();
       $('aiLoopReport').textContent = p.loopReport;
       saveState(); toast('AI 复盘完成');
@@ -3195,62 +3163,6 @@
   }
 
   /* ---------- 设置弹窗 ---------- */
-  // 环节档位可快速套用的服务商预设（Gemini 走 OpenAI 兼容端点，可直连）
-  const SLOT_PRESETS = [
-    { label: 'DeepSeek', base: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-    { label: 'OpenAI / GPT', base: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-    { label: 'Gemini', base: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
-    { label: 'Kimi', base: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-32k' },
-    { label: '通义千问', base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
-    { label: 'Claude（需兼容地址）', base: '', model: 'claude-sonnet-4-5-20250929' }
-  ];
-
-  function renderSlotSettings() {
-    const box = $('slotList');
-    if (!box) return;
-    const s = state.settings;
-    const slots = s.modelSlots || {};
-    const opts = SLOT_PRESETS.map((p, i) => '<option value="' + i + '">' + p.label + '</option>').join('');
-    box.innerHTML = SLOT_DEFS.map(def => {
-      const cfg = slots[def.id] || {};
-      const on = !!cfg.enabled;
-      return '<div class="slot-item" data-slot="' + def.id + '">'
-        + '<label class="slot-head"><input type="checkbox" class="slot-on"' + (on ? ' checked' : '') + '> <b>' + def.name + '</b><em>' + def.hint + '</em></label>'
-        + '<div class="slot-body"' + (on ? '' : ' style="display:none"') + '>'
-        + '<div class="slot-row"><select class="slot-preset"><option value="">— 选择预设 —</option>' + opts + '</select>'
-        + '<input class="slot-model" type="text" placeholder="模型名" value="' + (cfg.model || '') + '"></div>'
-        + '<div class="slot-row"><input class="slot-base" type="text" placeholder="Base URL（不含 /chat/completions）" value="' + (cfg.baseUrl || '') + '"></div>'
-        + '<div class="slot-row"><input class="slot-key" type="password" placeholder="API Key（留空则用主模型的 Key）" value="' + (cfg.apiKey || '') + '"></div>'
-        + '</div></div>';
-    }).join('');
-    box.querySelectorAll('.slot-item').forEach(item => {
-      item.querySelector('.slot-on').addEventListener('change', e => {
-        item.querySelector('.slot-body').style.display = e.target.checked ? '' : 'none';
-      });
-      item.querySelector('.slot-preset').addEventListener('change', e => {
-        const p = SLOT_PRESETS[Number(e.target.value)];
-        if (!p) return;
-        item.querySelector('.slot-base').value = p.base;
-        item.querySelector('.slot-model').value = p.model;
-      });
-    });
-  }
-
-  function collectSlotSettings() {
-    const out = {};
-    const box = $('slotList');
-    if (!box) return out;
-    box.querySelectorAll('.slot-item').forEach(item => {
-      out[item.dataset.slot] = {
-        enabled: item.querySelector('.slot-on').checked,
-        baseUrl: item.querySelector('.slot-base').value.trim(),
-        model: item.querySelector('.slot-model').value.trim(),
-        apiKey: item.querySelector('.slot-key').value.trim()
-      };
-    });
-    return out;
-  }
-
   function openSettings() {
     const s = state.settings;
     $('s-base').value = s.baseUrl; $('s-model').value = s.model; $('s-key').value = s.apiKey;
@@ -3261,7 +3173,6 @@
     match.forEach(o => { if (o.value !== 'custom' && o.value.split('|')[0] === s.baseUrl && o.value.split('|')[1] === s.model) { $('s-preset').value = o.value; found = true; } });
     if (!found) $('s-preset').value = 'custom';
     $('testResult').textContent = '';
-    renderSlotSettings();
     $('modalSettings').classList.remove('hidden');
   }
   function closeSettings() { $('modalSettings').classList.add('hidden'); }
@@ -3620,8 +3531,7 @@
         model: $('s-model').value.trim() || defaultSettings.model,
         apiKey: $('s-key').value.trim(),
         temperature: Number($('s-temp').value),
-        stream: $('s-stream').checked,
-        modelSlots: collectSlotSettings()
+        stream: $('s-stream').checked
       });
       saveState();
       closeSettings(); toast('API 设置已保存');

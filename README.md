@@ -33,21 +33,7 @@ OPENAI_API_KEY=sk-xxx OPENAI_BASE_URL=https://api.deepseek.com/v1 node server.mj
 
 点右上角「API 设置」，选择服务商预设（DeepSeek / Kimi / 通义千问 / OpenAI / 本地 Ollama）或自定义 Base URL 与模型，填入 API Key，点「测试连接」。
 
-支持任何 OpenAI 兼容的 `/chat/completions` 接口。
-
-### 多模型分工（可选）
-
-在「API 设置」里展开「多模型分工」，可让不同环节使用不同模型，实现常见的高效组合。每个环节独立开关，未开启的一律使用上方主模型，**不影响现有流程**：
-
-| 环节 | 覆盖的功能 | 建议用途 |
-| --- | --- | --- |
-| 规划 / 大纲 | 书名、简介、大纲、分章规划 | 用 DeepSeek / GPT 出结构 |
-| 正文写作 | 写章、短篇成稿、续写 | 用擅长长文与情感场景的模型 |
-| 精修 / 改写 | 去 AI 味精修、全文修订、人工感改写 | 用精修见长的模型 |
-| 看稿 / 审校 | 看本章/全书/区间、AI 复盘 | 用 Gemini 等长上下文模型通读查一致性 |
-| 世界观抽取 | 设定基线、逐章增量抽取 | 用便宜稳定的模型省成本 |
-
-每个档位可一键套用预设（DeepSeek / GPT / Gemini / Kimi / 通义），或手填 Base URL 与模型名。Gemini 走官方 OpenAI 兼容端点（`https://generativelanguage.googleapis.com/v1beta/openai`，模型如 `gemini-2.5-flash`）可直连。API Key 留空则沿用主模型的 Key。Claude 原生接口不兼容 OpenAI 协议，需自备兼容中转地址后手填。
+支持任何 OpenAI 兼容的 `/chat/completions` 接口。所有环节（大纲、正文、精修、看稿、世界观抽取）统一使用这里配置的主模型。
 
 ## 使用流程
 
