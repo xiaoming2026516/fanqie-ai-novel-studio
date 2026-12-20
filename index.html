@@ -56,6 +56,7 @@
         <button class="tab" data-tab="revise">④ 全文修订</button>
         <button class="tab" data-tab="export">⑤ 投稿导出</button>
         <button class="tab" data-tab="rules">⑥ 平台规则</button>
+        <button class="tab" data-tab="studio">⑦ AI 编辑室</button>
       </nav>
 
       <!-- ① 作品设定 -->
@@ -346,6 +347,50 @@
           </div>
         </div>
         <div id="rulesContent"></div>
+      </section>
+
+      <!-- ⑦ AI 编辑室 -->
+      <section class="panel" id="panel-studio">
+        <div class="panel-head">
+          <div>
+            <h2>AI 编辑室</h2>
+            <p>看稿报告、写作偏好记忆与本地人工感体检。只读不改：报告不会覆盖你的原文。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost sm" id="btnCopyReport">复制报告</button>
+          </div>
+        </div>
+        <div class="notice info">本页是新增模块，不改动原有的生成、修订、导出与投稿包流程。偏好只在本页看稿时参考；看稿报告不会写回章节正文。</div>
+
+        <div class="card">
+          <h3>我的写作偏好（看稿时会参考）</h3>
+          <label class="field">
+            <span>用自然语言写下你惯用的写法与雷区 <em>例：短句多、靠对话推进、不用网络热词、反派别写得太蠢</em></span>
+            <textarea id="f-writerPrefs" rows="4" placeholder="写下你的偏好，例如：喜欢冷幽默、少用形容词、每章结尾要留钩子……"></textarea>
+          </label>
+          <div class="head-actions">
+            <button class="btn primary sm" id="btnSavePrefs">保存偏好</button>
+            <button class="btn ghost sm" id="btnClearPrefs">清空</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>AI 看稿（只输出报告，不改原文）</h3>
+          <div class="head-actions">
+            <button class="btn accent sm" id="btnReviewChapter">看本章</button>
+            <button class="btn ghost sm" id="btnReviewBook">看全书</button>
+          </div>
+          <pre id="reviewReport" class="info-preview report-box">还没有看稿报告。点「看本章」或「看全书」开始。</pre>
+        </div>
+
+        <div class="card">
+          <h3>人工感体检（本地统计，不调用接口）</h3>
+          <div class="head-actions">
+            <button class="btn ghost sm" id="btnHumanCheck">检查本章</button>
+          </div>
+          <pre id="humanReport" class="info-preview report-box">点「检查本章」统计 AI 高频词与重复表达。</pre>
+          <p class="muted">这是本地文字规律统计，不等于平台检测结果。真正的「人工感」仍靠你亲自改写与把关。</p>
+        </div>
       </section>
     </main>
   </div>

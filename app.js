@@ -31,6 +31,7 @@
       targetWords: 150000, planChapters: 50, taboos: '',
       synopsis: '', outline: '', chapters: [], activeChapterId: null,
       reviseChat: [], reviseBackup: null,
+      writerPrefs: '', reviewReport: '', humanReport: '',
       createdAt: Date.now(), updatedAt: Date.now()
     };
   }
@@ -44,6 +45,9 @@
           s.projects.forEach(p => {
             if (!Array.isArray(p.reviseChat)) p.reviseChat = [];
             if (!p.reviseBackup) p.reviseBackup = null;
+            if (typeof p.writerPrefs !== 'string') p.writerPrefs = '';
+            if (typeof p.reviewReport !== 'string') p.reviewReport = '';
+            if (typeof p.humanReport !== 'string') p.humanReport = '';
           });
           return {
             settings: Object.assign({}, defaultSettings, s.settings || {}),
@@ -495,6 +499,145 @@
       toast('续写已追加');
     } catch (e) { toast('续写失败：' + e.message, true); }
     finally { setBusy(false); hideLoading(); }
+  }
+
+  /* ---------- AI 编辑室（新增独立模块，不改动原有流程） ---------- */
+  function renderStudio() {
+    const p = project();
+    $('f-writerPrefs').value = p.writerPrefs || '';
+    $('reviewReport').textContent = p.reviewReport || '还没有看稿报告。点「看本章」或「看全书」开始。';
+    $('humanReport').textContent = p.humanReport || '点「检查本章」统计 AI 高频词与重复表达。';
+  }
+
+  function savePrefs() {
+    const p = project();
+    p.writerPrefs = $('f-writerPrefs').value.trim();
+    saveState();
+    toast(p.writerPrefs ? '偏好已保存，看稿时会参考' : '偏好已清空');
+  }
+
+  const REVIEW_SYSTEM = [
+    '你是资深中文网文签约编辑，熟悉番茄小说的读者偏好、签约审核与 AI 内容治理规则。',
+    '你只输出审稿报告，绝不改写原文，也不输出解释、免责声明或任何元话语。',
+    '报告必须具体：指出原文中的词句或段落位置，给出可直接执行的修改方向，不要空泛评价。',
+    '尊重作者已声明的写作偏好，不要把偏好本身当成问题。'
+  ].join('\n');
+
+  function reviewHead(p) {
+    return [
+      '【作品档案】',
+      '频道：' + p.channel + '；分类：' + p.genre,
+      '书名：' + (p.title || '（待定）'),
+      '卖点：' + (p.hook || '（未定）'),
+      '金手指：' + (p.gold || '（未定）'),
+      '主角：' + (p.hero || '（未定）'),
+      '文风：' + p.style + '；视角：' + p.pov,
+      '',
+      '【我的写作偏好（请据此给出个性化建议）】',
+      p.writerPrefs || '（未填写）'
+    ].join('\n');
+  }
+
+  async function runReview(scope) {
+    if (!assertReady()) return;
+    const p = project();
+    let heading, material, structure;
+    if (scope === 'chapter') {
+      const c = currentChapter(p);
+      if (!c || !c.content.trim()) { toast('当前章节还没有正文', true); return; }
+      heading = '本章：' + (c.title || '未命名');
+      material = String(c.content).slice(0, 12000);
+      structure = [
+        '1. 一句话结论（最大优势与是否值得继续打磨）',
+        '2. 三个最值得保留的优点（引用原文短句）',
+        '3. 三个必须修改的问题（指出位置与改法）',
+        '4. AI 痕迹与人工感建议（列出具体套语及替换方向）',
+        '5. 番茄签约风险（开篇、节奏、字数、原创性）',
+        '6. 下一章钩子建议'
+      ].join('\n');
+    } else {
+      if (!p.chapters.length) { toast('还没有章节可看', true); return; }
+      heading = '全书共 ' + p.chapters.length + ' 章';
+      const parts = p.chapters.slice(0, 60).map((c, i) => {
+        const body = String(c.content || '');
+        return '第' + (i + 1) + '章《' + (c.title || '') + '》\n开头：' + body.slice(0, 220) + '\n结尾：' + body.slice(-160);
+      });
+      material = parts.join('\n\n').slice(0, 16000);
+      structure = [
+        '1. 整体判断（一句话）',
+        '2. 开篇三章吸引力',
+        '3. 主线推进与人物弧光',
+        '4. 爽点与节奏分布',
+        '5. AI 痕迹与人工感',
+        '6. 签约风险与优先修改清单（按急迫程度排序）'
+      ].join('\n');
+    }
+    setBusy(true); showLoading('正在看稿……', true);
+    try {
+      let full = '';
+      const out = await callLLM(REVIEW_SYSTEM, [
+        reviewHead(p),
+        '',
+        '【看稿范围】' + heading,
+        '',
+        '【原文材料】',
+        material,
+        '',
+        '请严格按下面结构输出审稿报告：',
+        structure
+      ].join('\n'), {
+        maxTokens: 3500,
+        onChunk: (d) => {
+          full += d;
+          $('reviewReport').textContent = full;
+        }
+      });
+      p.reviewReport = (out || full).trim();
+      $('reviewReport').textContent = p.reviewReport;
+      saveState();
+      toast('看稿报告已生成（原文未改动）');
+    } catch (e) { toast('看稿失败：' + e.message, true); }
+    finally { setBusy(false); hideLoading(); }
+  }
+
+  function humanCheck() {
+    const p = project(); const c = currentChapter(p);
+    if (!c || !c.content.trim()) { toast('当前章节还没有正文', true); return; }
+    const text = String(c.content);
+    const len = countWords(text) || 1;
+    const hits = [];
+    AI_WORDS.forEach(w => {
+      const n = text.split(w).length - 1;
+      if (n > 0) hits.push({ w: w, n: n });
+    });
+    hits.sort((a, b) => b.n - a.n);
+    const clean = text.replace(/[\s，。！？；：、,.!?;:“”‘’（）()【】\n]/g, '');
+    const grams = {};
+    for (let i = 0; i + 4 <= clean.length; i++) {
+      const g = clean.slice(i, i + 4);
+      grams[g] = (grams[g] || 0) + 1;
+    }
+    const repKeys = Object.keys(grams).filter(g => grams[g] >= 3);
+    const repeats = repKeys.sort((a, b) => grams[b] - grams[a]).slice(0, 8)
+      .map(g => g + '（' + grams[g] + '次）');
+    const hitSum = hits.reduce((s, h) => s + h.n, 0);
+    const repSum = repKeys.reduce((s, g) => s + (grams[g] - 2), 0);
+    const idx = Math.min(100, Math.round(hitSum * 1.2 + repSum * 3));
+    p.humanReport = [
+      '本章：' + (c.title || '未命名'),
+      '字数：' + len,
+      'AI 痕迹指数：' + idx + ' / 100（越低越自然；本地估算，非平台检测结果）',
+      '',
+      '高频套语：' + (hits.length ? hits.map(h => h.w + '×' + h.n).join('、') : '未发现'),
+      '重复四字短语：' + (repeats.length ? repeats.join('、') : '未发现明显重复'),
+      '',
+      '建议：' + (idx >= 30
+        ? '套语和重复偏多，建议先用「去 AI 味精修」处理，再人工通读一遍。'
+        : '节奏较自然，仍建议人工通读，替换最生硬的 3 处表达。')
+    ].join('\n');
+    $('humanReport').textContent = p.humanReport;
+    saveState();
+    toast('人工感体检完成');
   }
 
   async function batchGenerate() {
@@ -963,7 +1106,7 @@
   }
 
   function renderAll() {
-    renderProjects(); renderSetup(); renderOutline(); renderWrite(); renderExport(); renderRevise();
+    renderProjects(); renderSetup(); renderOutline(); renderWrite(); renderExport(); renderRevise(); renderStudio();
   }
 
   /* ---------- 导出 ---------- */
@@ -1216,6 +1359,7 @@
       if (tab.dataset.tab === 'export') renderExport();
       if (tab.dataset.tab === 'revise') renderRevise();
       if (tab.dataset.tab === 'rules') renderRules();
+      if (tab.dataset.tab === 'studio') renderStudio();
     });
 
     $('btnRulesTop').addEventListener('click', () => {
@@ -1265,7 +1409,14 @@
         try {
           const data = JSON.parse(reader.result);
           const arr = Array.isArray(data) ? data : [data];
-          arr.forEach(p => { if (!p.id) p.id = uid(); if (!p.chapters) p.chapters = []; });
+          arr.forEach(p => {
+            if (!p.id) p.id = uid();
+            if (!p.chapters) p.chapters = [];
+            if (!Array.isArray(p.reviseChat)) p.reviseChat = [];
+            if (typeof p.writerPrefs !== 'string') p.writerPrefs = '';
+            if (typeof p.reviewReport !== 'string') p.reviewReport = '';
+            if (typeof p.humanReport !== 'string') p.humanReport = '';
+          });
           state.projects = arr.concat(state.projects);
           state.activeId = arr[0].id;
           saveState(); renderAll(); toast('导入成功：' + arr.length + ' 部作品');
@@ -1384,6 +1535,16 @@
       const title = chapterTitleOnly($('f-chapterTitle').value);
       if (!title) { toast('当前章节只有章号，没有标题可复制', true); return; }
       copyText(title, '已复制标题（不含章号），可直接粘贴到番茄标题框');
+    });
+    $('btnSavePrefs').addEventListener('click', savePrefs);
+    $('btnClearPrefs').addEventListener('click', () => { $('f-writerPrefs').value = ''; savePrefs(); });
+    $('btnReviewChapter').addEventListener('click', () => runReview('chapter'));
+    $('btnReviewBook').addEventListener('click', () => runReview('book'));
+    $('btnHumanCheck').addEventListener('click', humanCheck);
+    $('btnCopyReport').addEventListener('click', () => {
+      const text = $('reviewReport').textContent.trim();
+      if (!text || text.indexOf('还没有看稿报告') === 0) { toast('还没有可复制的报告', true); return; }
+      copyText(text, '看稿报告已复制');
     });
     $('btnExportInfo').addEventListener('click', () => copyText(infoCard(project()), '投稿信息卡已复制'));
     $('copySynopsis').addEventListener('click', () => copyText($('synopsisText').textContent, '简介已复制'));

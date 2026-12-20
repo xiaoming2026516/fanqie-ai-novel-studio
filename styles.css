@@ -221,6 +221,11 @@ input[type=checkbox]{accent-color:var(--brand);width:16px;height:16px}
 .kv b{font-weight:500}
 .info-preview{white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:12px;color:var(--ink-2);margin:10px 0 0;line-height:1.8}
 
+/* AI 编辑室 */
+.report-box{max-height:420px;overflow:auto;background:#fcfaf6;border:1px solid var(--line);border-radius:9px;padding:12px 14px;min-height:76px}
+.muted{font-size:12px;color:var(--ink-3);line-height:1.7;margin:10px 0 0}
+#panel-studio .card>.head-actions{margin-top:12px}
+
 /* 投稿包 */
 .pack-card{border-color:#b7d8c5;background:linear-gradient(180deg,#fbfffc,#fffdf8)}
 .pack-head h3{display:flex;align-items:center;gap:8px}
