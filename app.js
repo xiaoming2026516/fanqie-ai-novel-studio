@@ -18,7 +18,8 @@
     model: 'deepseek-chat',
     apiKey: '',
     temperature: 0.85,
-    stream: true
+    stream: true,
+    worldGraphStyle: 'classic'
   };
 
   function uid() { return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
@@ -985,7 +986,7 @@
       '</div></div>';
   }
 
-  function renderWorldGraph(w) {
+  function prepareWorldGraph(w) {
     const chars = asArray(w.characters).slice();
     const relsRaw = asArray(w.relations).slice();
     const names = {};
@@ -1016,10 +1017,7 @@
       });
     });
     const shown = nodes.slice(0, 20);
-    if (!shown.length) {
-      $('worldGraph').innerHTML = '<div class="world-empty">还没有人物与关系。先在「作品设定」填写金手指 / 简介 / 大纲，点「从设定生成基线」，再生成章节即可自动抽取。</div>';
-      return;
-    }
+    if (!shown.length) return null;
     const rels = relsRaw.filter(r => r._a && r._b && r._a !== r._b &&
       shown.some(n => normText(n.name) === r._a) && shown.some(n => normText(n.name) === r._b)).slice(0, 40);
     const cx = 340, cy = 188, R = Math.max(70, Math.min(135, 45 + shown.length * 6));
@@ -1028,9 +1026,6 @@
       const a = (i / shown.length) * Math.PI * 2 - Math.PI / 2;
       pos[normText(n.name)] = { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) };
     });
-    let svg = '<svg viewBox="0 0 680 380" xmlns="http://www.w3.org/2000/svg">';
-    svg += '<defs><marker id="worldArrow" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="7" refY="3" orient="auto">' +
-      '<path d="M0,0 L0,6 L8,3 z" fill="#8a6a52"></path></marker></defs>';
     const edgeData = [];
     rels.forEach((r, ri) => {
       const p1 = pos[r._a], p2 = pos[r._b];
@@ -1042,14 +1037,14 @@
       const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
       const bend = (ri % 2 ? 1 : -1) * (16 + Math.floor(ri / 2) * 14);
       const qx = mx - uy * bend, qy = my + ux * bend;
-      const lx = 0.25 * x1 + 0.5 * qx + 0.25 * x2;
-      const ly = 0.25 * y1 + 0.5 * qy + 0.25 * y2;
+      const lx = x1 + 0.72 * (x2 - x1) - uy * bend * 0.35;
+      const ly = y1 + 0.72 * (y2 - y1) + ux * bend * 0.35;
       const label = String(r.type || '关联').slice(0, 8);
       edgeData.push({
         d: 'M' + x1.toFixed(1) + ',' + y1.toFixed(1) + ' Q' + qx.toFixed(1) + ',' + qy.toFixed(1) +
           ' ' + x2.toFixed(1) + ',' + y2.toFixed(1),
         title: esc(r._a + ' — ' + label + ' — ' + r._b + (r.note ? '：' + r.note : '')),
-        lx: lx, ly: ly, w: label.length * 12 + 12, label: label
+        lx: lx, ly: ly, w: label.length * 12 + 12, label: label, ri: ri
       });
     });
     const placed = [];
@@ -1063,30 +1058,131 @@
       e.yFinal = y;
       placed.push({ lx: e.lx, y: y, w: e.w });
     });
-    edgeData.forEach(e => {
+    return { shown: shown, pos: pos, degree: degree, edgeData: edgeData };
+  }
+
+  function drawGraphClassic(g) {
+    let svg = '<svg viewBox="0 0 680 380" xmlns="http://www.w3.org/2000/svg">';
+    svg += '<defs><marker id="worldArrow" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="7" refY="3" orient="auto">' +
+      '<path d="M0,0 L0,6 L8,3 z" fill="#8a6a52"></path></marker></defs>';
+    g.edgeData.forEach(e => {
       svg += '<path class="edge" d="' + e.d + '" marker-end="url(#worldArrow)"><title>' + e.title + '</title></path>';
-      svg += '<g class="edge-label"><rect x="' + (e.lx - e.w / 2).toFixed(1) + '" y="' + (e.yFinal - 10).toFixed(1) +
-        '" width="' + e.w + '" height="19" rx="9"></rect><text x="' + e.lx.toFixed(1) + '" y="' + (e.yFinal + 4).toFixed(1) +
-        '">' + esc(e.label) + '</text></g>';
     });
-    shown.forEach(n => {
-      const name = normText(n.name), q = pos[name];
+    g.shown.forEach(n => {
+      const name = normText(n.name), q = g.pos[name];
       if (!q) return;
-      const r = 19 + Math.min(9, (degree[name] || 0) * 2);
+      const r = 19 + Math.min(9, (g.degree[name] || 0) * 2);
       svg += '<g class="node' + (n.virtual ? ' virtual' : '') + '" data-jump="' + esc(n.firstChapter || '') + '">' +
         '<circle cx="' + q.x.toFixed(1) + '" cy="' + q.y.toFixed(1) + '" r="' + r + '"></circle>' +
         '<text x="' + q.x.toFixed(1) + '" y="' + (q.y - 3).toFixed(1) + '">' + esc(name.slice(0, 6)) + '</text>' +
         (n.role ? '<text class="role" x="' + q.x.toFixed(1) + '" y="' + (q.y + 11).toFixed(1) + '">' + esc(String(n.role).slice(0, 5)) + '</text>' : '') +
-        '<title>' + esc(name + (n.role ? '（' + n.role + '）' : '') + '，关系 ' + (degree[name] || 0) + ' 条' +
+        '<title>' + esc(name + (n.role ? '（' + n.role + '）' : '') + '，关系 ' + (g.degree[name] || 0) + ' 条' +
           (n.firstChapter ? '，首见第 ' + n.firstChapter + ' 章' : '')) + '</title></g>';
     });
-    svg += '<text class="graph-hint" x="340" y="371">连线标注关系类型，箭头指向关系对象；点人物可跳回首见章节</text>';
-    svg += '</svg>';
-    $('worldGraph').innerHTML = svg;
+    g.edgeData.forEach(e => {
+      svg += '<g class="edge-label"><rect x="' + (e.lx - e.w / 2).toFixed(1) + '" y="' + (e.yFinal - 10).toFixed(1) +
+        '" width="' + e.w + '" height="19" rx="9"></rect><text x="' + e.lx.toFixed(1) + '" y="' + (e.yFinal + 4).toFixed(1) +
+        '">' + esc(e.label) + '</text></g>';
+    });
+    svg += '<text class="graph-hint" x="340" y="371">经典版 · 连线标注关系类型，箭头指向关系对象；点人物可跳章</text>';
+    return svg + '</svg>';
+  }
+
+  function drawGraphRealistic(g) {
+    let svg = '<svg viewBox="0 0 680 380" xmlns="http://www.w3.org/2000/svg">';
+    svg += '<defs><pattern id="corkBg" width="18" height="18" patternUnits="userSpaceOnUse">' +
+      '<rect width="18" height="18" fill="#c8a172"></rect>' +
+      '<circle cx="4" cy="5" r="1.4" fill="#a47b4e" opacity=".55"/>' +
+      '<circle cx="13" cy="11" r="1.2" fill="#8d653c" opacity=".45"/>' +
+      '<circle cx="8" cy="15" r="1" fill="#deb992" opacity=".6"/>' +
+      '</pattern></defs>';
+    svg += '<rect width="680" height="380" fill="url(#corkBg)"/>';
+    svg += '<rect x="8" y="8" width="664" height="364" fill="none" stroke="#8b6238" stroke-width="2" opacity=".5"/>';
+    g.edgeData.forEach(e => {
+      svg += '<path d="' + e.d + '" fill="none" stroke="#5e1f18" stroke-width="3" opacity=".25" transform="translate(1.5,2)"><title>' + e.title + '</title></path>';
+      svg += '<path d="' + e.d + '" fill="none" stroke="#b7372b" stroke-width="2" stroke-linecap="round"/>';
+    });
+    g.shown.forEach((n, i) => {
+      const name = normText(n.name), q = g.pos[name];
+      if (!q) return;
+      const w = Math.max(64, Math.min(100, name.length * 14 + 22));
+      const h = 46, rot = ((i % 3) - 1) * 1.6;
+      const dash = n.virtual ? ' stroke-dasharray="4 3"' : '';
+      svg += '<g class="node clue' + (n.virtual ? ' virtual' : '') + '" data-jump="' + esc(n.firstChapter || '') +
+        '" transform="rotate(' + rot.toFixed(1) + ' ' + q.x.toFixed(1) + ' ' + q.y.toFixed(1) + ')">' +
+        '<rect x="' + (q.x - w / 2).toFixed(1) + '" y="' + (q.y - h / 2).toFixed(1) + '" width="' + w + '" height="' + h +
+        '" rx="2" fill="#fffdf3" stroke="#cbb694" stroke-width="1"' + dash + '/>' +
+        '<circle cx="' + q.x.toFixed(1) + '" cy="' + (q.y - h / 2 + 2).toFixed(1) + '" r="4.5" fill="#a92f24" stroke="#7c2018" stroke-width="1"/>' +
+        '<text x="' + q.x.toFixed(1) + '" y="' + (q.y - 1).toFixed(1) + '" text-anchor="middle" font-size="13" font-weight="600" fill="#3b2b21">' + esc(name.slice(0, 6)) + '</text>' +
+        (n.role ? '<text x="' + q.x.toFixed(1) + '" y="' + (q.y + 13).toFixed(1) + '" text-anchor="middle" font-size="10" fill="#8a6a52">' + esc(String(n.role).slice(0, 5)) + '</text>' : '') +
+        '<title>' + esc(name + (n.role ? '（' + n.role + '）' : '') + '，关系 ' + (g.degree[name] || 0) + ' 条') + '</title></g>';
+    });
+    g.edgeData.forEach(e => {
+      const rot = e.ri % 2 ? 2 : -2;
+      svg += '<g class="clue-label" transform="rotate(' + rot + ' ' + e.lx.toFixed(1) + ' ' + e.yFinal.toFixed(1) + ')">' +
+        '<rect x="' + (e.lx - e.w / 2).toFixed(1) + '" y="' + (e.yFinal - 10).toFixed(1) + '" width="' + e.w +
+        '" height="19" rx="2" fill="#f7eed7" stroke="#c9b38d"/>' +
+        '<text x="' + e.lx.toFixed(1) + '" y="' + (e.yFinal + 4).toFixed(1) + '" text-anchor="middle" font-size="11" fill="#5b3b2d">' + esc(e.label) + '</text></g>';
+    });
+    svg += '<text x="340" y="371" text-anchor="middle" font-size="10" fill="#f2e5cd">侦探档案板 · 红线为关系，纸卡为人物</text>';
+    return svg + '</svg>';
+  }
+
+  function drawGraphCartoon(g) {
+    const palette = ['#ff8a80', '#82b1ff', '#a5d6a7', '#ffca62', '#ce93d8', '#80deea', '#f48fb1', '#b0bec5'];
+    let svg = '<svg viewBox="0 0 680 380" xmlns="http://www.w3.org/2000/svg">';
+    svg += '<defs><pattern id="dotBg" width="26" height="26" patternUnits="userSpaceOnUse">' +
+      '<circle cx="13" cy="13" r="2.2" fill="#ffd9c7" opacity=".75"/></pattern>' +
+      '<marker id="cartoonArrow" viewBox="0 0 6 6" markerWidth="5" markerHeight="5" refX="5" refY="3" orient="auto">' +
+      '<path d="M0,0 L0,6 L6,3 z" fill="#a08d7e"></path></marker></defs>';
+    svg += '<rect width="680" height="380" fill="#fffaf4"/><rect width="680" height="380" fill="url(#dotBg)"/>';
+    g.edgeData.forEach(e => {
+      const c = palette[e.ri % palette.length];
+      svg += '<path d="' + e.d + '" fill="none" stroke="' + c + '" stroke-width="4" stroke-linecap="round" marker-end="url(#cartoonArrow)"><title>' + e.title + '</title></path>';
+    });
+    g.shown.forEach((n, i) => {
+      const name = normText(n.name), q = g.pos[name];
+      if (!q) return;
+      const c = palette[i % palette.length];
+      const x = q.x.toFixed(1);
+      svg += '<g class="node cartoon' + (n.virtual ? ' virtual' : '') + '" data-jump="' + esc(n.firstChapter || '') + '">' +
+        '<circle cx="' + x + '" cy="' + (q.y - 4).toFixed(1) + '" r="21" fill="' + c + '"/>' +
+        '<circle cx="' + x + '" cy="' + (q.y + 2).toFixed(1) + '" r="16" fill="#ffe2c2"/>' +
+        '<circle cx="' + (q.x - 6).toFixed(1) + '" cy="' + (q.y + 1).toFixed(1) + '" r="2" fill="#4a3b32"/>' +
+        '<circle cx="' + (q.x + 6).toFixed(1) + '" cy="' + (q.y + 1).toFixed(1) + '" r="2" fill="#4a3b32"/>' +
+        '<path d="M' + (q.x - 4).toFixed(1) + ',' + (q.y + 8).toFixed(1) + ' Q' + x + ',' + (q.y + 12).toFixed(1) + ' ' +
+        (q.x + 4).toFixed(1) + ',' + (q.y + 8).toFixed(1) + '" fill="none" stroke="#4a3b32" stroke-width="1.5" stroke-linecap="round"/>' +
+        '<rect x="' + (q.x - 31).toFixed(1) + '" y="' + (q.y + 23).toFixed(1) + '" width="62" height="20" rx="10" fill="#fff" stroke="' + c + '" stroke-width="1.5"/>' +
+        '<text x="' + x + '" y="' + (q.y + 37).toFixed(1) + '" text-anchor="middle" font-size="11" font-weight="600" fill="#4a3b32">' + esc(name.slice(0, 5)) + '</text>' +
+        '<title>' + esc(name + (n.role ? '（' + n.role + '）' : '') + '，关系 ' + (g.degree[name] || 0) + ' 条') + '</title></g>';
+    });
+    g.edgeData.forEach(e => {
+      const c = palette[e.ri % palette.length];
+      svg += '<g class="bubble-label"><rect x="' + (e.lx - e.w / 2).toFixed(1) + '" y="' + (e.yFinal - 10).toFixed(1) +
+        '" width="' + e.w + '" height="20" rx="10" fill="' + c + '" fill-opacity=".9" stroke="' + c + '" stroke-width="1.5"/>' +
+        '<text x="' + e.lx.toFixed(1) + '" y="' + (e.yFinal + 4).toFixed(1) + '" text-anchor="middle" font-size="11" font-weight="600" fill="#4a3b32">' + esc(e.label) + '</text></g>';
+    });
+    svg += '<text x="340" y="371" text-anchor="middle" font-size="10" fill="#b39a88">Q 版头像版 · 彩色气泡是关系，点头像可跳章</text>';
+    return svg + '</svg>';
+  }
+
+  function renderWorldGraph(w) {
+    const g = prepareWorldGraph(w);
+    if (!g) {
+      $('worldGraph').innerHTML = '<div class="world-empty">还没有人物与关系。先在「作品设定」填写金手指 / 简介 / 大纲，点「从设定生成基线」，再生成章节即可自动抽取。</div>';
+      return;
+    }
+    const style = (state.settings && state.settings.worldGraphStyle) || 'classic';
+    if (style === 'realistic') $('worldGraph').innerHTML = drawGraphRealistic(g);
+    else if (style === 'cartoon') $('worldGraph').innerHTML = drawGraphCartoon(g);
+    else $('worldGraph').innerHTML = drawGraphClassic(g);
   }
 
   function renderWorld() {
     if (!$('worldStatus')) return;
+    const gs = (state.settings && state.settings.worldGraphStyle) || 'classic';
+    document.querySelectorAll('.graph-style-btn').forEach(b =>
+      b.classList.toggle('active', b.dataset.style === gs));
     const p = project();
     const w = p.worldIndex || emptyWorldIndex();
     const mode = idbReady ? 'IndexedDB' : (idbFailed ? 'localStorage（IndexedDB 不可用）' : 'localStorage（迁移中）');
@@ -1912,6 +2008,13 @@
 
     $('btnWorldTop').addEventListener('click', () => switchTab('world'));
     $('btnWorldBaseline').addEventListener('click', () => buildWorldBaseline(project(), false));
+    $('graphStyleSwitch').addEventListener('click', e => {
+      const btn = e.target.closest('.graph-style-btn');
+      if (!btn) return;
+      state.settings.worldGraphStyle = btn.dataset.style;
+      document.querySelectorAll('.graph-style-btn').forEach(b => b.classList.toggle('active', b === btn));
+      saveState(); renderWorld(); toast('已切换到' + btn.textContent + '风格');
+    });
     $('btnWorldRefresh').addEventListener('click', () => refreshWorld('chapter'));
     $('btnWorldRebuild').addEventListener('click', armWorldRebuild);
     $('btnWorldExportMd').addEventListener('click', () => {
@@ -2132,13 +2235,13 @@
     $('s-temp').addEventListener('input', e => { $('s-tempVal').textContent = Number(e.target.value).toFixed(2); });
     $('btnTest').addEventListener('click', testConnection);
     $('btnSaveSettings').addEventListener('click', () => {
-      state.settings = {
+      state.settings = Object.assign({}, state.settings, {
         baseUrl: $('s-base').value.trim() || defaultSettings.baseUrl,
         model: $('s-model').value.trim() || defaultSettings.model,
         apiKey: $('s-key').value.trim(),
         temperature: Number($('s-temp').value),
         stream: $('s-stream').checked
-      };
+      });
       saveState();
       closeSettings(); toast('API 设置已保存');
     });

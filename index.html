@@ -413,7 +413,14 @@
         <div class="notice info" id="worldStatus">正在读取索引……</div>
         <div class="world-grid">
           <div class="card world-graph-card">
-            <h3>人物关系图</h3>
+            <div class="graph-head">
+              <h3>人物关系图</h3>
+              <div class="graph-style-switch" id="graphStyleSwitch">
+                <button type="button" class="graph-style-btn active" data-style="classic">经典</button>
+                <button type="button" class="graph-style-btn" data-style="realistic">写实线索板</button>
+                <button type="button" class="graph-style-btn" data-style="cartoon">卡通 Q 版</button>
+              </div>
+            </div>
             <div id="worldGraph" class="world-graph"></div>
           </div>
           <div class="card"><h3>人物卡</h3><div id="worldCharacters" class="world-list"></div></div>

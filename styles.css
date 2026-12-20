@@ -229,6 +229,10 @@ input[type=checkbox]{accent-color:var(--brand);width:16px;height:16px}
 /* 世界观 / 关系图 */
 .world-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .world-graph-card{grid-column:1 / -1}
+.graph-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.graph-style-switch{display:flex;gap:6px}
+.graph-style-btn{border:1px solid var(--line);background:#fff;border-radius:14px;padding:4px 11px;font-size:11px;color:var(--ink-2);cursor:pointer}
+.graph-style-btn.active{background:var(--brand);border-color:var(--brand);color:#fff}
 .world-graph{min-height:360px;margin-top:10px;border:1px solid var(--line);border-radius:9px;background:radial-gradient(circle at 50% 45%,#fffdf8,#faf7f1)}
 .world-graph svg{width:100%;height:auto;display:block}
 .world-graph .edge{stroke:#a98d72;stroke-width:1.8;fill:none}
