@@ -295,6 +295,7 @@
             <button class="btn ghost" id="btnExportInfo">复制投稿信息卡</button>
             <button class="btn ghost" id="btnCopyPitch">复制投稿文案</button>
             <button class="btn accent" id="btnExportPack">一键打包投稿包</button>
+            <button class="btn ghost" id="btnExportDetect">导出朱雀检测版</button>
             <button class="btn primary" id="btnExportBook">导出全书 TXT</button>
           </div>
         </div>
@@ -316,6 +317,26 @@
             <button class="btn accent" id="btnExportPack2">生成投稿包 ZIP</button>
             <span class="pack-hint">纯本地生成，不上传任何数据；封面仅限 JPG/PNG 且小于 5MB 才会打进包里</span>
           </div>
+        </div>
+
+        <div class="card detect-card">
+          <div class="pack-head">
+            <div>
+              <h3>AI 检测版导出 <span class="pack-badge">腾讯朱雀</span></h3>
+              <p class="pack-desc">导出可直接送检的纯正文：无书名、简介和投稿信息；按每段 ≤ 2000 字切好，也可复制全文直接粘贴到检测页。检测网址 <a href="https://matrix.tencent.com/ai-detect/" target="_blank">matrix.tencent.com/ai-detect</a>，选「文本」后粘贴或上传 TXT/DOCX。</p>
+            </div>
+          </div>
+          <div class="detect-stats" id="detectStats"></div>
+          <div class="pack-row">
+            <button class="btn accent" id="btnExportDetect2">生成检测包 ZIP</button>
+            <button class="btn ghost" id="btnCopyDetect">复制检测版全文</button>
+            <button class="btn ghost" id="btnOpenDetect">打开朱雀检测页</button>
+          </div>
+          <details class="detect-more">
+            <summary>查看分段清单（每段字数与对应章节）</summary>
+            <pre id="detectPreview" class="info-preview"></pre>
+          </details>
+          <p class="muted">朱雀单次建议不少于 350 字，每日次数有限；结果只是概率参考，不能当作原创性结论。检测包内的 00_检测说明.txt 写了完整操作步骤。</p>
         </div>
 
         <div class="notice warn">

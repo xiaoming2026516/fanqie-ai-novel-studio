@@ -1887,11 +1887,27 @@
     el.textContent = submissionManifestText(p);
   }
 
+  function renderDetect() {
+    const el = $('detectStats');
+    if (!el) return;
+    const p = project();
+    if (!p.chapters.length) { el.textContent = '还没有章节，生成正文后即可导出检测版。'; return; }
+    const d = buildDetectFiles(p);
+    const warn = d.total < DETECT_MIN ? '（低于 ' + DETECT_MIN + ' 字，检测效果受限）' : '';
+    el.innerHTML = '<strong>' + d.total.toLocaleString() + ' 字</strong> · ' + p.chapters.length +
+      ' 章 · 切成 <strong>' + d.chunks.length + ' 段</strong>（每段 ≤ ' + DETECT_MAX + ' 字）' + warn;
+    const list = $('detectPreview');
+    if (list) list.textContent = d.chunks.map((c, i) =>
+      '第' + pad3(i + 1) + '段 · ' + c.len.toLocaleString() + ' 字 · ' + c.chapters.join('、')
+    ).join('\n');
+  }
+
   function renderExport() {
     const p = project();
     renderExportMode();
     renderSubmissionRoutes();
     renderPackPreview();
+    renderDetect();
     $('infoPreview').textContent = infoCard(p);
     const total = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
     const badChapters = p.chapters.filter(c => countWords(c.content) > 0 && countWords(c.content) < 1000).length;
@@ -2136,6 +2152,131 @@
     const body = p.chapters.map(c => c.title + '\n\n' + (c.content || '（未写）')).join('\n\n\n');
     download((p.title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '.txt', head + body);
     toast('全书 TXT 已导出');
+  }
+
+  /* ---------- AI 检测版导出（腾讯朱雀） ---------- */
+  // 朱雀官网只说明支持 TXT/DOCX 与「单次不少于 350 字」；各家整理的字数上限口径不一，
+  // 这里按最保守的 2000 字切段，保证任何口径下都能逐段上传；同时也给全文纯正文版。
+  const DETECT_MAX = 2000;
+  const DETECT_MIN = 350;
+
+  function detectPlainText(p) {
+    return p.chapters.map((c, i) =>
+      (c.title || ('第' + (i + 1) + '章')).trim() + '\n\n' + String(c.content || '').trim()
+    ).join('\n\n\n').trim();
+  }
+
+  function detectHardCut(text, max) {
+    const out = [];
+    let acc = '', n = 0;
+    for (const ch of String(text)) {
+      if (/\s/.test(ch)) { acc += ch; continue; }
+      if (n >= max) { out.push(acc.trim()); acc = ''; n = 0; }
+      acc += ch; n++;
+    }
+    if (acc.trim()) out.push(acc.trim());
+    return out;
+  }
+
+  function detectChunks(p) {
+    const chunks = [];
+    let cur = { text: '', len: 0, chapters: [] };
+    const flush = () => {
+      if (cur.text.trim()) chunks.push(cur);
+      cur = { text: '', len: 0, chapters: [] };
+    };
+    p.chapters.forEach((c, i) => {
+      const label = (c.title || ('第' + (i + 1) + '章')).trim();
+      String(c.content || '').split(/\n\s*\n/).forEach(raw => {
+        const para = raw.trim();
+        if (!para) return;
+        // 超长段落按句切，尽量不把句子截断
+        const pieces = countWords(para) > DETECT_MAX
+          ? (para.match(/[^。！？!?；;]+[。！？!?；;]?/g) || [para])
+          : [para];
+        pieces.forEach(piece => {
+          const parts = countWords(piece) > DETECT_MAX ? detectHardCut(piece, DETECT_MAX) : [piece];
+          parts.forEach(part => {
+            const t = part.trim();
+            if (!t) return;
+            const n = countWords(t);
+            if (cur.len && cur.len + n > DETECT_MAX) flush();
+            if (cur.chapters.indexOf(label) < 0) cur.chapters.push(label);
+            cur.text += (cur.text ? '\n\n' : '') + t;
+            cur.len += n;
+          });
+        });
+      });
+    });
+    flush();
+    // 尾段太短会影响检测效果，放得下就并回上一段
+    if (chunks.length > 1 && chunks[chunks.length - 1].len < DETECT_MIN) {
+      const last = chunks.pop(), prev = chunks[chunks.length - 1];
+      if (prev.len + last.len + 2 <= DETECT_MAX) {
+        prev.text += '\n\n' + last.text;
+        prev.len += last.len + 2;
+        last.chapters.forEach(x => { if (prev.chapters.indexOf(x) < 0) prev.chapters.push(x); });
+      } else chunks.push(last);
+    }
+    return chunks;
+  }
+
+  function detectManual(p, chunks, total) {
+    return [
+      '='.repeat(40),
+      '腾讯朱雀 AI 检测版 · 使用说明',
+      '='.repeat(40),
+      '作品：' + (p.title || '未命名作品'),
+      '正文总字数：' + total.toLocaleString() + ' 字（' + p.chapters.length + ' 章）',
+      '分段数量：' + chunks.length + ' 段，每段 ≤ ' + DETECT_MAX + ' 字',
+      '='.repeat(40),
+      '【怎么检测】',
+      '1. 打开官网：https://matrix.tencent.com/ai-detect/',
+      '2. 切到「文本」标签；把内容粘贴进输入框，或上传 TXT / DOCX 文件。',
+      '3. 单次建议不少于 ' + DETECT_MIN + ' 字，太短会明显影响检测效果。',
+      '4. 本包已按每段 ≤ ' + DETECT_MAX + ' 字切好（01_分段文本/），逐段上传即可；',
+      '   若官网当前允许更长文本，也可直接上传 02_全书纯正文.txt 一次检测全书。',
+      '5. 每天有检测次数限制，游客较少、登录后更多；以官网当前显示为准。',
+      '',
+      '【包内文件】',
+      '  00_检测说明.txt     本文件',
+      '  01_分段文本/        ' + chunks.length + ' 个 TXT，按段落/句子边界切分，不切断正文',
+      '  02_全书纯正文.txt   仅含章节标题与正文；无书名、简介、投稿信息',
+      '',
+      '【结果怎么用】',
+      '· 朱雀给的是概率与可疑段落标注，只作自查参考，不是原创性结论，存在误报与漏报。',
+      '· 优先改写被标红的段落：补入具体细节、个人判断与不规整句式，再复检。',
+      '· 官网声明提交文本仅用于本次检测、不保存、不用于训练；本工具不会上传你的任何数据。',
+      '',
+      '【分段与章节对照】'
+    ].concat(chunks.map((c, i) =>
+      '  第' + pad3(i + 1) + '段.txt  ' + c.len.toLocaleString() + ' 字  ' + c.chapters.join('、')
+    )).join('\n');
+  }
+
+  function buildDetectFiles(p) {
+    const plain = detectPlainText(p);
+    const chunks = detectChunks(p);
+    const total = countWords(plain);
+    const root = (p.title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '-朱雀检测版';
+    const files = [{ name: root + '/00_检测说明.txt', data: detectManual(p, chunks, total) }];
+    chunks.forEach((c, i) => files.push({ name: root + '/01_分段文本/第' + pad3(i + 1) + '段.txt', data: c.text }));
+    files.push({ name: root + '/02_全书纯正文.txt', data: plain });
+    return { files: files, chunks: chunks, total: total, root: root, plain: plain };
+  }
+
+  function exportDetectPack() {
+    const p = project();
+    if (!p.chapters.length) { toast('还没有章节，无法导出检测版', true); return; }
+    if (typeof SimpleZip === 'undefined') { toast('打包组件未加载，请刷新页面', true); return; }
+    const d = buildDetectFiles(p);
+    const blob = SimpleZip.makeZip(d.files);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = d.root + '.zip';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    toast('朱雀检测版已导出：' + d.chunks.length + ' 段 / ' + d.total.toLocaleString() + ' 字');
   }
 
   function pad3(n) { return String(n).padStart(3, '0'); }
@@ -2630,6 +2771,14 @@
 
     $('btnExportProject').addEventListener('click', exportProject);
     $('btnExportBook').addEventListener('click', exportBook);
+    $('btnExportDetect').addEventListener('click', exportDetectPack);
+    $('btnExportDetect2').addEventListener('click', exportDetectPack);
+    $('btnCopyDetect').addEventListener('click', () => {
+      const p = project();
+      if (!p.chapters.length) { toast('还没有章节，无法复制', true); return; }
+      copyText(detectPlainText(p), '检测版全文已复制，可直接粘贴到朱雀检测页');
+    });
+    $('btnOpenDetect').addEventListener('click', () => window.open('https://matrix.tencent.com/ai-detect/', '_blank'));
     $('btnExportPack').addEventListener('click', exportSubmissionPack);
     $('btnExportPack2').addEventListener('click', exportSubmissionPack);
     $('packCover').addEventListener('change', e => {
@@ -2713,7 +2862,9 @@
     packTags: packTags, submissionPitch: submissionPitch, submissionSteps: submissionSteps,
     submissionManifestText: submissionManifestText, buildSubmissionFiles: buildSubmissionFiles,
     infoCard: infoCard, SHORT_WORD_MIN: SHORT_WORD_MIN, SHORT_ULTRA_MAX: SHORT_ULTRA_MAX,
-    SHORT_WORD_MAX: SHORT_WORD_MAX, SHORT_SINGLE_MAX: SHORT_SINGLE_MAX
+    SHORT_WORD_MAX: SHORT_WORD_MAX, SHORT_SINGLE_MAX: SHORT_SINGLE_MAX,
+    detectPlainText: detectPlainText, detectChunks: detectChunks, buildDetectFiles: buildDetectFiles,
+    exportDetectPack: exportDetectPack, DETECT_MAX: DETECT_MAX, DETECT_MIN: DETECT_MIN
   };
 
   bind();
