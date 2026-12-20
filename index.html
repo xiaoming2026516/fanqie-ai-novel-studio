@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>番茄 AI 小说工坊 · 本地创作台</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -85,7 +86,7 @@
             <select id="f-channel">
               <option value="男频长篇">男频长篇</option>
               <option value="女频长篇">女频长篇</option>
-              <option value="短故事">短故事（6000 字—8 万字，新人友好）</option>
+              <option value="短故事">短故事（超短 8千—2.49万字 / 中短 2.5万—8万字）</option>
             </select>
           </label>
 
@@ -148,6 +149,8 @@
             <textarea id="f-taboos" rows="2" placeholder="例：不写恋爱脑、不写套路真假千金、不出现楔子/前言"></textarea>
           </label>
         </div>
+
+        <div class="card short-mode-card hidden" id="shortModeHint"></div>
 
         <div class="result-card" id="synopsisCard" hidden>
           <div class="result-head"><h3>简介候选</h3><button class="btn ghost sm" id="copySynopsis">复制</button></div>
@@ -290,6 +293,7 @@
           <div class="head-actions">
             <button class="btn ghost" id="btnCopyChapter">复制本章</button>
             <button class="btn ghost" id="btnExportInfo">复制投稿信息卡</button>
+            <button class="btn ghost" id="btnCopyPitch">复制投稿文案</button>
             <button class="btn accent" id="btnExportPack">一键打包投稿包</button>
             <button class="btn primary" id="btnExportBook">导出全书 TXT</button>
           </div>
@@ -299,7 +303,7 @@
           <div class="pack-head">
             <div>
               <h3>一键打包投稿包 <span class="pack-badge">推荐</span></h3>
-              <p class="pack-desc">自动整理成可直接照着投稿的文件夹：投稿清单 + 标签方案 + 逐章正文 + 全书正文 + 简介，一个 ZIP 全部打包。你在作家后台按清单复制粘贴即可。</p>
+              <p class="pack-desc">自动整理成可直接照着投稿的文件夹：投稿清单 + 标签方案 + 逐章正文 + 全书正文 + 简介 + 投稿文案（含编辑邮箱邮件标题/正文），一个 ZIP 全部打包。你在作家后台按清单复制粘贴即可；短故事包会按超短/中短档位给出对应步骤。</p>
             </div>
           </div>
           <div class="pack-row">
@@ -328,7 +332,8 @@
             <div class="kv"><span>电脑端</span><b>fanqienovel.com → 注册 → 作家专区 → 作品管理 → 创建新书</b></div>
             <div class="kv"><span>手机端</span><b>番茄作家助手 App → 作品 / 短故事 → 新建</b></div>
             <div class="kv"><span>短故事内投</span><b>fanqiexiaoshuoduangushi@bytedance.com（3–5 工作日回复）</b></div>
-            <div class="kv"><span>章节要求</span><b>单章正文 ≥ 1000 字，标题用「第X章 标题」</b></div>
+            <div class="kv"><span>短故事字数</span><b>超短 8千–2.49万字 / 中短 2.5万–8万字；按首次投稿字数判定</b></div>
+            <div class="kv"><span>章节要求</span><b>长篇单章正文 ≥ 1000 字，标题用「第X章 标题」；短故事可单篇完结</b></div>
             <div class="kv"><span>新人门槛</span><b>Lv.0/Lv.1 新书只能完本签约，15 万或 30 万字后整书审核</b></div>
             <div class="kv"><span>变现</span><b>签约后按广告听读分成；打赏扣渠道费后作者 70%；未签约无稿费</b></div>
           </div>

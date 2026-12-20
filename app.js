@@ -11,6 +11,32 @@
     '短故事': ['男频脑洞', '女频脑洞', '悬疑惊悚', '玄幻仙侠', '青春虐恋', '古言虐恋', '历史古代', '都市日常', '宫斗宅斗', '现言甜宠', '古言甜宠', '民国旧影', '年代', '女性成长', '家庭世情', '现实成长']
   };
 
+  // 番茄短故事：超短 8千—2.49万字，中短 2.5万—8万字；≤1万字一次成稿
+  const SHORT_WORD_MIN = 8000;
+  const SHORT_ULTRA_MAX = 24900;
+  const SHORT_WORD_MAX = 80000;
+  const SHORT_SINGLE_MAX = 10000;
+
+  // 短故事标签建议：按题材给出，避免所有分类都套同一组「悬疑 + 打脸」
+  const SHORT_TAG_MAP = {
+    '男频脑洞': { main: '男频脑洞', theme: '脑洞 / 反转', role: '普通人', plot: '逆袭 / 打脸', content: '系统 / 脑洞', world: '都市异闻' },
+    '女频脑洞': { main: '女频脑洞', theme: '脑洞 / 反转', role: '普通人 / 大女主', plot: '逆袭 / 打脸', content: '系统 / 脑洞', world: '都市异闻' },
+    '悬疑惊悚': { main: '悬疑惊悚', theme: '悬疑 / 反转', role: '普通人 / 高智商', plot: '破案 / 推理', content: '推理 / 反转', world: '规则怪谈 / 都市异闻' },
+    '玄幻仙侠': { main: '玄幻仙侠', theme: '热血 / 成长', role: '普通人 / 修士', plot: '逆袭 / 复仇', content: '升级 / 宗门', world: '东方玄幻 / 修仙' },
+    '青春虐恋': { main: '青春虐恋', theme: '虐恋 / 成长', role: '普通人 / 学生', plot: '误会 / 重逢', content: '暗恋 / 虐心', world: '现代都市' },
+    '古言虐恋': { main: '古言虐恋', theme: '虐恋 / 权谋', role: '大女主 / 贵族', plot: '和亲 / 冷宫', content: '虐心 / 宫斗', world: '古代宫廷' },
+    '历史古代': { main: '历史古代', theme: '权谋 / 复仇', role: '普通人 / 官员', plot: '逆袭 / 复仇', content: '权谋 / 朝堂', world: '历史古代' },
+    '都市日常': { main: '都市日常', theme: '日常 / 治愈', role: '普通人 / 职工', plot: '逆袭 / 打脸', content: '职场 / 家庭', world: '现代都市' },
+    '宫斗宅斗': { main: '宫斗宅斗', theme: '宅斗 / 权谋', role: '大女主 / 贵族', plot: '逆袭 / 复仇', content: '宫斗 / 宅斗', world: '古代宫廷' },
+    '现言甜宠': { main: '现言甜宠', theme: '甜宠 / 治愈', role: '普通人 / 职工', plot: '先婚后爱 / 重逢', content: '甜宠 / 职场', world: '现代都市' },
+    '古言甜宠': { main: '古言甜宠', theme: '甜宠 / 治愈', role: '大女主 / 贵族', plot: '先婚后爱 / 和亲', content: '甜宠 / 古言', world: '古代宫廷' },
+    '民国旧影': { main: '年代', theme: '家国 / 情义', role: '普通人 / 地下工作者', plot: '潜伏 / 复仇', content: '民国 / 谍战', world: '民国旧影' },
+    '年代': { main: '年代', theme: '年代 / 奋斗', role: '普通人 / 职工', plot: '逆袭 / 致富', content: '年代 / 家庭', world: '年代背景' },
+    '女性成长': { main: '女性成长', theme: '成长 / 治愈', role: '大女主 / 普通人', plot: '逆袭 / 复仇', content: '女性成长 / 职场', world: '现代都市' },
+    '家庭世情': { main: '现实情感', theme: '世情 / 共鸣', role: '普通人 / 职工', plot: '逆袭 / 打脸', content: '家庭 / 婚恋', world: '现代都市' },
+    '现实成长': { main: '现实情感', theme: '成长 / 治愈', role: '普通人 / 职工', plot: '逆袭 / 奋斗', content: '现实 / 职场', world: '现代都市' }
+  };
+
   const AI_WORDS = ['仿佛', '似乎', '不禁', '缓缓', '微微', '不由得', '深吸一口气', '眼神一凛', '嘴角勾起', '空气仿佛凝固', '一系列', '综上所述', '值得注意的是'];
 
   const defaultSettings = {
@@ -251,13 +277,74 @@
   }
 
   function channelGuide(p) {
-    if (p.channel === '短故事') {
-      return '\n【短故事专项要求】单篇完结；第一句就进入事件，导语承载人物、冲突与情绪；高冲突仪式感场景切入；靠常识、规则、凭证完成「及时的道德反击」；不要长铺垫，不要楔子；结尾完整、善恶有报。';
+    if (isShort(p)) {
+      const m = shortWritingMode(p);
+      return '\n【短故事专项要求】' + m.tier + '，目标约 ' + m.words.toLocaleString() + ' 字，单篇完结。' +
+        (m.single ? '本次为单篇成稿，不分章节。' : '可分 ' + m.chapters + ' 章写作，每章带小标题。') +
+        '第一句就进入事件，导语承载人物、冲突与情绪；高冲突仪式感场景切入；靠常识、规则、凭证完成「及时的道德反击」；中段必须有反转；不要长铺垫，不要楔子；结尾完整、善恶有报，不写「未完待续」。';
     }
     if (p.channel.indexOf('女频') === 0) {
       return '\n【女频趋势】情绪优先，三章内完成第一次打脸；女主有自我驱动力而非恋爱脑；善用身份反差、马甲、追妻火葬场；每 3 章一个小高潮；避免流水线真假千金与无脑甜宠。';
     }
     return '\n【男频趋势】三章内出现第一个爽点；开局困境 → 金手指 → 打脸 → 身份反差；每 3 章一个小高潮、每 10 章一个大高潮；专业流要写真实可信的细节；避免纯打脸套路与无敌流堆砌。';
+  }
+
+  function isShort(p) { return !!p && p.channel === '短故事'; }
+
+  function shortTierLabel(words) {
+    return words >= 25000 ? '中短（2.5万—8万字）' : '超短（8千—2.49万字）';
+  }
+
+  function shortChapterCount(words) {
+    const w = Number(words) || 16000;
+    if (w <= SHORT_SINGLE_MAX) return 1;
+    return Math.max(4, Math.min(32, Math.round(w / 2500)));
+  }
+
+  function shortWritingMode(p) {
+    const w = Math.max(SHORT_WORD_MIN, Math.min(SHORT_WORD_MAX, Number(p.targetWords) || 16000));
+    return {
+      words: w,
+      single: w <= SHORT_SINGLE_MAX,
+      chapters: shortChapterCount(w),
+      tier: shortTierLabel(w)
+    };
+  }
+
+  function applyChannelPreset(p, channel) {
+    p.channel = channel;
+    const list = GENRES[channel] || GENRES['男频长篇'];
+    p.genre = list[0];
+    if (channel === '短故事') {
+      const w = Number(p.targetWords);
+      p.targetWords = (w >= SHORT_WORD_MIN && w <= SHORT_WORD_MAX) ? w : 16000;
+      p.planChapters = shortChapterCount(p.targetWords);
+    } else {
+      const w = Number(p.targetWords);
+      p.targetWords = (w >= 60000 && w <= 1000000) ? w : 150000;
+      p.planChapters = Math.max(3, Math.round(p.targetWords / 3000));
+    }
+  }
+
+  function renderShortHint() {
+    const el = $('shortModeHint');
+    if (!el) return;
+    const p = project();
+    if (!isShort(p)) { el.classList.add('hidden'); return; }
+    const w = Number(p.targetWords) || 16000;
+    const mode = shortWritingMode(p);
+    const tier = w >= 25000 ? '中短' : '超短';
+    const band = w < SHORT_WORD_MIN ? '低于超短下限，请至少写 8000 字'
+      : w > SHORT_WORD_MAX ? '超过短故事上限，建议压缩到 8 万字内或改长篇'
+      : '当前落在' + tier + '档';
+    el.classList.remove('hidden');
+    el.innerHTML = '<h3>短故事模式已启用 <span class="pack-badge">' + esc(tier) + '</span></h3>' +
+      '<div class="short-hint-grid">' +
+      '<div><b>字数档位</b><span>超短 8千—2.49万字 · 中短 2.5万—8万字</span><span>' + esc(band) + '（计划 ' + w.toLocaleString() + ' 字）</span></div>' +
+      '<div><b>成稿方式</b><span>' + (mode.single ? '单篇成稿：不分章，一次写完完整故事' : '分章写作：建议 ' + mode.chapters + ' 章，每章约 ' + Math.round(w / mode.chapters).toLocaleString() + ' 字') + '</span><span>当前分章数：' + (Number(p.planChapters) || 0) + ' 章（可手动调整）</span></div>' +
+      '<div><b>投稿通道</b><span>作家专区 → 作品管理 → 短故事 → 新建短故事</span><span>或邮件内投 fanqiexiaoshuoduangushi@bytedance.com（3—5 工作日回复）</span></div>' +
+      '<div><b>硬要求</b><span>第一句进事件、单篇完结、结尾完整；不要楔子与长铺垫</span><span>AI 初稿须你亲自改写后再投稿</span></div>' +
+      '</div>';
   }
 
   async function genTitles() {
@@ -308,7 +395,23 @@
     const p = project();
     setBusy(true); showLoading('正在搭建故事主线……');
     try {
-      const out = await callLLM(baseSystem(p) + channelGuide(p), [
+      const shortOutline = [
+        '请基于作品档案输出短故事大纲，严格按以下六个小节，使用 Markdown 二级标题：',
+        '## 核心卖点',
+        '一句话，25 字内。',
+        '## 一句话梗概',
+        '60 字内，写清主角、困境与反转。',
+        '## 三幕结构',
+        '开端（触发事件）、对抗（升级与反转）、结局（收束与报应），各 150—250 字。',
+        '## 爽点与反转分布',
+        '按开篇/中段/结尾列出至少 6 个具体事件，每个一句话，要具体到事件而非形容词。',
+        '## 人物弧光',
+        '主角与对手各自的动机、变化与结局。',
+        '## 风险提示',
+        '列出本设定可能存在的同质化、逻辑、字数或合规风险 2—3 条。',
+        '本故事为' + shortWritingMode(p).tier + '，目标约 ' + shortWritingMode(p).words.toLocaleString() + ' 字，必须单篇完结，不写续集钩子。'
+      ];
+      const longOutline = [
         '请基于作品档案输出故事大纲，严格按以下六个小节，使用 Markdown 二级标题：',
         '## 核心卖点',
         '一句话，25 字内。',
@@ -322,7 +425,8 @@
         '每章写清：核心事件、第一个爽点出现的位置、章末钩子。',
         '## 风险提示',
         '列出本设定可能存在的同质化、逻辑或合规风险 2—3 条。'
-      ].join('\n'), { maxTokens: 3000 });
+      ];
+      const out = await callLLM(baseSystem(p) + channelGuide(p), (isShort(p) ? shortOutline : longOutline).join('\n'), { maxTokens: 3000 });
       $('f-outline').value = out;
       p.outline = out;
       saveState();
@@ -337,8 +441,11 @@
     if (!assertReady()) return;
     const p = project();
     if (!p.outline.trim()) { toast('请先生成或填写故事大纲', true); return; }
-    const n = Math.max(3, Math.min(1000, Number(p.planChapters) || 30));
-    const per = Math.max(1000, Math.min(6000, Math.round((Number(p.targetWords) || n * 2500) / n / 100) * 100));
+    const sm = isShort(p) ? shortWritingMode(p) : null;
+    const n = sm ? Math.max(1, Math.min(1000, Number(p.planChapters) || sm.chapters))
+      : Math.max(3, Math.min(1000, Number(p.planChapters) || 30));
+    const per = sm ? Math.max(1000, Math.round(sm.words / n / 100) * 100)
+      : Math.max(1000, Math.min(6000, Math.round((Number(p.targetWords) || n * 2500) / n / 100) * 100));
     const collected = [];
     const prevLines = [];
     let short = false;
@@ -366,7 +473,8 @@
           '{"title":"第' + firstNo + '章 章节名","words":' + per + ',"conflict":"本章核心冲突","payoff":"本章爽点","hook":"章末钩子"}',
           '标题编号必须从「第' + firstNo + '章」严格连续排到「第' + lastNo + '章」，不得跳号、重排或使用中文数字。',
           '要求：每章冲突具体、钩子留悬念；每 3 章一个小高潮；不要楔子和前言；不要与前面已列章节重复。',
-          firstNo === 1 ? '全书第 3 章内必须出现第一个爽点。' : '',
+          sm ? '这是短故事（' + sm.tier + '），共 ' + n + ' 章。' + (n === 1 ? '第1章即全篇，规划里要写清开端—对抗—反转—结局。' : '最后一章必须完整收束，不写续集钩子。') : '',
+          firstNo === 1 && !sm ? '全书第 3 章内必须出现第一个爽点。' : '',
           '',
           '【前面已规划的章节（不要重复）】',
           prev,
@@ -422,6 +530,10 @@
     const p = project();
     const c = p.chapters[index];
     if (!c) { toast('请先生成分章规划', true); return false; }
+    // 短篇 ≤1 万字：整篇一次成稿（内部分三段输出，避免单次 token 截断）
+    if (isShort(p) && p.chapters.length === 1 && (Number(c.words) || 0) > 4500) {
+      return genShortSingle(index, quiet);
+    }
     const target = Math.max(1000, Number(c.words) || 2500);
     const system = baseSystem(p) + channelGuide(p) + '\n你现在的任务：直接写出这一章的完整正文。';
     const user = [
@@ -473,6 +585,79 @@
     } catch (e) {
       if (!quiet) {
         $('f-content').value = c.content || '';
+        toast('生成失败：' + e.message, true);
+      }
+      return false;
+    } finally { if (!quiet) { setBusy(false); hideLoading(); } }
+  }
+
+  // 短篇单篇成稿：三段连续输出后合并为一章，视觉上仍是「一次写成一篇」
+  async function genShortSingle(index, quiet) {
+    const p = project();
+    const c = p.chapters[index];
+    if (!c) return false;
+    const target = Math.max(SHORT_WORD_MIN, Number(c.words) || Number(p.targetWords) || 10000);
+    const system = baseSystem(p) + channelGuide(p) + '\n你现在的任务：分段完成一篇完整短故事，本次只写指定段落。';
+    const parts = [
+      { label: '开端与冲突建立（不要结局）', ratio: 0.32 },
+      { label: '对抗升级与反转（不要结局）', ratio: 0.36 },
+      { label: '高潮与完整结局（必须收束，善恶有报）', ratio: 0.32 }
+    ];
+    if (!quiet) {
+      setBusy(true);
+      showLoading('正在写完整短篇（分三段生成）……', true);
+      $('f-content').value = '';
+    }
+    let full = '';
+    try {
+      for (let i = 0; i < parts.length; i++) {
+        const want = Math.max(1000, Math.round(target * parts[i].ratio / 100) * 100);
+        if (!quiet) showLoading('正在写：' + parts[i].label + '（' + (i + 1) + '/3）……', true);
+        const user = [
+          '【本次任务】写短故事的' + parts[i].label + '，约 ' + want + ' 字。',
+          '全篇目标约 ' + target + ' 字；本次只写这一段，不要标题、序号或说明。',
+          '',
+          '【一句话卖点】' + (p.hook || '（未定）'),
+          '【故事大纲】', (p.outline || '无').slice(0, 3500),
+          '【章节规划】核心冲突：' + (c.conflict || '按大纲设计') + '；爽点：' + (c.payoff || '按大纲设计') + '；结尾要求：' + (c.hook || '完整收束'),
+          '',
+          '【已写正文结尾（衔接，不要重复）】',
+          full ? full.slice(-1200) : '（本段是开篇）',
+          '',
+          '【写作硬要求】',
+          '1. 开篇第一段直接进入事件，不写铺垫式总结，不写楔子。',
+          '2. 只输出本段正文；不要「未完待续」；最后一段必须把故事讲完。',
+          '3. 必须有具体场景、动作、对话与心理，禁止用概述句复述剧情。',
+          '4. 台词符合人物身份；反转要由前文细节支撑，不要靠旁白宣告。',
+          '5. 句式长短交错，避免「仿佛/似乎/不禁/缓缓/微微/深吸一口气」等高频词堆叠。',
+          '6. 只输出正文，不要标题、序号或任何说明。'
+        ].join('\n');
+        let streamed = '';
+        const seg = await callLLM(system, user, {
+          maxTokens: Math.min(8000, Math.round(want * 2.4)),
+          onChunk: quiet ? null : (d) => {
+            streamed += d;
+            $('f-content').value = full + streamed;
+            $('wordCount').textContent = '（' + countWords(full + streamed) + ' 字）';
+            $('f-content').scrollTop = $('f-content').scrollHeight;
+          }
+        });
+        const piece = String(seg || streamed).trim();
+        if (piece) full = (full ? full.replace(/\s+$/, '') + '\n\n' : '') + piece;
+        if (!quiet) {
+          $('f-content').value = full;
+          $('wordCount').textContent = '（' + countWords(full) + ' 字）';
+        }
+      }
+      c.content = full.trim();
+      saveState();
+      await autoExtractChapter(p, index, quiet);
+      renderCheckBar(); renderExport(); renderProjects();
+      if (!quiet) toast('短篇已写完，请通读改写');
+      return true;
+    } catch (e) {
+      if (!quiet) {
+        $('f-content').value = full || c.content || '';
         toast('生成失败：' + e.message, true);
       }
       return false;
@@ -1529,6 +1714,7 @@
       if (el) el.value = p[SETUP_FIELDS[id]] == null ? '' : p[SETUP_FIELDS[id]];
     });
     fillGenres(p.channel, p.genre);
+    renderShortHint();
     $('synopsisCard').hidden = !p.synopsis;
     $('synopsisText').textContent = p.synopsis || '';
     $('titleCard').hidden = !p.titleOptions;
@@ -1630,18 +1816,22 @@
 
   function infoCard(p) {
     const total = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
-    const path = p.channel === '短故事'
-      ? '作家专区 → 作品管理 → 短故事 → 新建短故事；或邮件内投 fanqiexiaoshuoduangushi@bytedance.com'
+    const path = isShort(p)
+      ? '作家专区 → 作品管理 → 短故事 → 新建短故事；或邮件内投 fanqiexiaoshuoduangushi@bytedance.com（3—5 工作日回复）'
       : '作家专区 → 作品管理 → 创建新书（电脑端）/ 番茄作家助手 App → 作品 → 新书';
+    const tierLine = isShort(p)
+      ? '字数档位：' + shortTierLabel(total) + '（超短 8千—2.49万字 / 中短 2.5万—8万字，按首次投稿字数判定）\n'
+      : '';
     return [
       '书名：' + (p.title || '（待定）'),
       '频道 / 分类：' + p.channel + ' / ' + p.genre,
       '一句话卖点：' + (p.hook || '（待定）'),
       '简介：' + (p.synopsis || '（待生成）').replace(/\n+/g, ' / '),
       '当前字数：' + total.toLocaleString() + ' 字（章节 ' + p.chapters.length + '）',
-      '投稿路径：' + path,
+      tierLine + '投稿路径：' + path,
+      isShort(p) ? '短故事硬要求：单篇完结、第一句进事件、结尾完整；不要楔子和长铺垫。' : '',
       '合规提醒：AI 初稿必须经你亲自改写；核心创意、人物与文字需原创，禁止批量量产低质内容。'
-    ].join('\n');
+    ].filter(Boolean).join('\n');
   }
 
   function renderExport() {
@@ -1659,8 +1849,10 @@
       { ok: p.chapters.every(c => /^第\d+章/.test(c.title)), text: '章节标题符合「第X章 标题」格式' },
       { ok: duplicateSentences(p.chapters.map(c => c.content).join('\n')) === 0, text: '无明显重复段落或机械扩写' },
       { ok: aiDensity(p.chapters.map(c => c.content).join('\n')) < 4, text: 'AI 高频词密度正常（< 4 处/千字）' },
-      { status: p.channel === '短故事' ? (total >= 6000 ? 'ok' : 'todo') : (total >= 150000 ? 'ok' : 'todo'),
-        text: p.channel === '短故事' ? '短故事字数 ≥ 6000（当前 ' + total.toLocaleString() + '）' : '完本签约字数 ≥ 15 万（当前 ' + total.toLocaleString() + '）' }
+      { status: isShort(p) ? (total >= SHORT_WORD_MIN && total <= SHORT_WORD_MAX ? 'ok' : 'todo') : (total >= 150000 ? 'ok' : 'todo'),
+        text: isShort(p)
+          ? '短故事字数 8千—8万字：' + shortTierLabel(total) + '（当前 ' + total.toLocaleString() + (total > SHORT_WORD_MAX ? '，超出上限' : '') + '）'
+          : '完本签约字数 ≥ 15 万（当前 ' + total.toLocaleString() + '）' }
     ];
     $('selfCheck').innerHTML = checks.map(c => {
       const cls = c.status === 'todo' ? '' : (c.ok ? 'ok' : 'bad');
@@ -1688,7 +1880,8 @@
       '<li><strong>广告听读分成</strong>是主要收入：读者免费阅读/听书时看广告，平台按合同比例分成（常见约五五，以合同为准）。没有统一「每千字多少钱」。</li>',
       '<li><strong>打赏</strong>：扣除运营商渠道费后作者拿 70%。</li>',
       '<li><strong>全勤奖</strong>（2026-10 新规）：仅连载签约；当月听读分成 ≥ 500 元 + 月更 15 万/20 万字；第 3 个月起优质全勤要求每日更新、月更 20 万字、分成 ≥ 1500 元，奖金上限 8000 元。</li>',
-      '<li><strong>短故事</strong>是新人友好通道：6000—80000 字单篇完结；「千字万金」第五期分成 10:0，超短 80—500+ 元/千字、中短 100—700+ 元/千字（当期公告为准）。</li>',
+      '<li><strong>短故事</strong>是新人友好通道：<b>超短 8千—2.49万字</b>、<b>中短 2.5万—8万字</b>（按首次投稿字数判定），单篇完结。官方帮助页另写「短篇小说要求 3 万字以内」，短故事激励活动则按超短/中短划分到 8 万字，投稿时以页面实际提示为准。</li>',
+      '<li><strong>短故事激励（当期公告为准）</strong>：「千字万金」新媒体渠道分成 10:0；超短保底 80—500+ 元/千字、中短 100—700+ 元/千字；≥2万字可参与「IP金品共创计划」等中短 IP 活动；优质作品经编辑评估可签保底。收益与保底都不是保证。</li>',
       '<li>稿费每月第二个周四 24 点前发放，满 100 元可提现；2026 年 5 月起提现需人脸识别。</li>',
       '<li>现实预期：多数新人月入几百到一两千元，头部月入过万但占比很低。<strong>不要把本工具当作稳定收入保证。</strong></li>',
       '</ul></div>',
@@ -1707,8 +1900,8 @@
       '<p>趋势：情绪优先、女性成长、身份反差、马甲+萌宝+先婚后爱。避免流水线真假千金、无脑甜宠。</p>',
       '<h4>新人不建议碰</h4>',
       '<div><span class="pill cold">传统玄幻</span><span class="pill cold">传统灵异</span><span class="pill cold">西方奇幻</span><span class="pill cold">历史古代</span><span class="pill cold">战神赘婿</span><span class="pill cold">纯装逼打脸</span></div>',
-      '<h4>短故事十四类重点品类</h4>',
-      '<div>' + ['男频脑洞', '女频脑洞', '悬疑惊悚', '玄幻仙侠', '青春虐恋', '古言虐恋', '历史古代', '都市日常', '宫斗宅斗', '现言甜宠', '古言甜宠', '民国旧影', '年代', '女性成长'].map(x => '<span class="pill">' + x + '</span>').join('') + '</div>',
+      '<h4>短故事重点品类（工坊可选 16 类）</h4>',
+      '<div>' + GENRES['短故事'].map(x => '<span class="pill">' + x + '</span>').join('') + '</div>',
       '<p>短故事公式：第一句进事件；高冲突场景切入；章末悬念；及时道德反击；结尾完整。新人建议先用短故事验证题材，再开长篇。</p></div>',
 
       '<div class="rule-block"><h3>六、官方来源</h3>',
@@ -1719,7 +1912,9 @@
       '<li><a href="https://fanqienovel.com/writer/zone/article/7639950766869839897" target="_blank">长篇网文发文规则（第二版）</a></li>',
       '<li><a href="https://fanqienovel.com/writer/zone/article/7681617764179509273" target="_blank">2026 年福利焕新</a></li>',
       '<li><a href="https://fanqienovel.com/writer/zone/article/7709405659476803608" target="_blank">低质治理公告（10 月）</a></li>',
-      '<li><a href="https://fanqienovel.com/writer/zone/article/7712372609194672190" target="_blank">短故事「千字万金」第五期</a></li>',
+      '<li><a href="https://fanqienovel.com/writer/zone/article/7712372609194672190" target="_blank">短故事「千字万金」激励计划</a></li>',
+      '<li><a href="https://fanqienovel.com/writer/zone/help/article?rank1=10006&amp;rank2=10140&amp;rank3=10146" target="_blank">官方帮助：能创建什么样的作品 / 短篇小说要求</a></li>',
+      '<li><a href="https://fanqienovel.com/writer/zone/article/7702014461929865278" target="_blank">短故事「IP金品共创计划」（漫剧改编，≥2万字）</a></li>',
       '<li><a href="https://fanqienovel.com/writer/zone/article/7616327014571573272" target="_blank">编辑说：榜单新风向</a></li>',
       '</ul>',
       '<p style="color:#8c857a;font-size:12px">规则与激励均为当期有效，投稿前请以作家后台最新公告和签约合同为准。本页为信息整理，不构成创作或收益承诺。</p></div>'
@@ -1896,21 +2091,22 @@
 
   function packTags(p) {
     const male = p.channel !== '女频长篇';
-    if (p.channel === '短故事') {
+    if (isShort(p)) {
+      const t = SHORT_TAG_MAP[p.genre] || SHORT_TAG_MAP['都市日常'];
       return [
         '【阅读标签（读者可见，影响推荐与读完率）】',
-        '主分类（选1个）：悬疑脑洞 / 现实情感（按内容二选一）',
-        '主题（≤2）：悬疑 / 反转',
-        '角色（≤2）：普通人 / 无女主',
-        '情节（≤2）：系统 / 打脸',
+        '主分类（选1个）：' + t.main + '（当前题材：' + p.genre + '）',
+        '主题（≤2）：' + t.theme,
+        '角色（≤2）：' + t.role,
+        '情节（≤2）：' + t.plot,
         '',
         '【内容标签（读者不可见，用于匹配征文与扶持活动，宁少勿滥）】',
-        '情节（≤4）：破案 / 推理 / 逆袭 / 复仇',
-        '人设（≤4）：高智商 / 普通人 / 职工',
-        '情感（≤2）：无CP',
-        '世界观（≤1）：规则怪谈 / 都市异闻',
+        '情节（≤4）：' + t.content,
+        '人设（≤4）：' + t.role,
+        '情感（≤2）：按实际关系选，如无CP / 甜宠 / 虐恋',
+        '世界观（≤1）：' + t.world,
         '',
-        '注意：两个标签池互相独立；以作家后台实际显示为准，找不到就选最接近的，不用凑满。'
+        '注意：两个标签池互相独立；按当前题材「' + p.genre + '」给建议，以作家后台实际显示为准，找不到就选最接近的，不用凑满。'
       ].join('\n');
     }
     return [
@@ -1931,13 +2127,85 @@
     ].join('\n');
   }
 
+  // 可直接粘贴到作家后台 / 投稿邮件的文案（投稿包 05 文件与「复制投稿文案」共用）
+  function submissionPitch(p) {
+    const total = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
+    const syn2 = pickSynopsis(p.synopsis) || '（简介待补充）';
+    const tags = packTags(p).split('\n').filter(l => l.indexOf('（选1个）') >= 0 || l.indexOf('（≤2）') >= 0).join('\n');
+    if (isShort(p)) {
+      return [
+        '【作家后台 · 新建短故事时粘贴】',
+        '书名：' + (p.title || '（待定）'),
+        '分类：' + p.genre + '（短故事）',
+        '字数：约 ' + total.toLocaleString() + ' 字 · ' + shortTierLabel(total),
+        '简介：' + syn2.replace(/\n+/g, ' '),
+        '标签建议：',
+        tags,
+        '正文：见投稿包 03_分章正文 / 04_全书正文，手动复制粘贴，发布前请通读改写。',
+        '',
+        '【编辑邮箱内投 · 邮件标题】',
+        '短故事投稿 + ' + (p.title || '书名待定') + ' + ' + shortTierLabel(total).split('（')[0],
+        '',
+        '【编辑邮箱内投 · 邮件正文】',
+        '编辑您好：',
+        '投稿短故事《' + (p.title || '书名待定') + '》，' + p.genre + '，约 ' + total.toLocaleString() + ' 字，' + shortTierLabel(total) + '，原创独家首发，已完结。',
+        '简介：' + syn2.replace(/\n+/g, ' '),
+        '正文与封面见附件，期待您的反馈，谢谢！',
+        '（公共邮箱：fanqiexiaoshuoduangushi@bytedance.com；请勿同时重复投公共邮箱与责编邮箱。）'
+      ].join('\n');
+    }
+    return [
+      '【作家后台 · 创建新书时粘贴】',
+      '书名：' + (p.title || '（待定）'),
+      '频道 / 分类：' + p.channel + ' / ' + p.genre,
+      '简介：' + syn2.replace(/\n+/g, ' '),
+      '标签建议：',
+      tags,
+      '正文：见投稿包 03_分章正文 / 04_全书正文，逐章手动复制粘贴，发布前请通读改写。',
+      '',
+      '【发布提醒】新人 Lv.0/Lv.1 只能走完本/半连载签约；单章正文 ≥ 1000 字。'
+    ].join('\n');
+  }
+
   function buildSubmissionFiles(p, cover) {
     const total = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
     const syn2 = pickSynopsis(p.synopsis);
     const root = (p.title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '-投稿包';
     const files = [];
 
-    const steps = [
+    const commonTail = [
+      '',
+      '【合规提醒（重要）】',
+      '· 番茄没有公开投稿 API，自动批量上传属于平台明令打击的「大规模量产低质内容」，',
+      '  可能导致拒签、限流、下架甚至封号。本包只做整理，发布必须你在后台手动完成。',
+      '· 本书为 AI 辅助初稿，提交前请通读改写：核心创意、人物与文字需你亲自把关，',
+      '  确保原创性，避免被判「AI 粗制滥造」而不予签约。'
+    ];
+    const shortSteps = [
+      '【短故事投稿步骤 · 平台投稿（电脑端）】',
+      '1. 打开 fanqienovel.com → 登录 → 进入「作家专区 / 作品中心」',
+      '2. 作品管理 → 短故事 → 新建短故事 → 填写书名、分类、简介（用包内 01_简介.txt / 05_投稿文案.txt）',
+      '3. 上传封面（用包内封面图，需 <5MB；竖版 2:3 更稳）',
+      '4. 勾选阅读标签与内容标签（见 02_标签方案.txt，按当前题材给的建议）',
+      '5. 正文：单篇成稿的从 04_全书正文.txt 复制；分章的从 03_分章正文/ 按顺序复制粘贴',
+      '6. 通读改写一遍 → 确认结尾完整、无「未完待续」→ 发布完结短故事',
+      '7. 当前档位：' + shortTierLabel(total) + '（超短 8千—2.49万字 / 中短 2.5万—8万字，以首次投稿字数判定）',
+      '',
+      '【备选 · 编辑邮箱内投】',
+      '· 公共邮箱：fanqiexiaoshuoduangushi@bytedance.com（3—5 工作日回复）',
+      '· 邮件标题、正文、附件清单见 05_投稿文案.txt；请勿同时重复投公共邮箱与责编邮箱',
+      '· 部分激励计划要求字数 ≥ 2 万，中短/漫剧方向优先；以当期公告为准',
+      '',
+      '【手机端】番茄作家助手 App → 作品 → 短故事 → 新建。',
+      '',
+      '【发布前自查】',
+      '[ ] 字数在 8千—8万字内，档位（超短/中短）符合当期活动要求',
+      '[ ] 单篇完结，第一句进事件，结尾完整、善恶有报',
+      '[ ] 无重复段落、无 AI 高频词堆砌',
+      '[ ] 简介只保留一版（推荐版本二·情绪型），删掉「版本一/二/三」字样',
+      '[ ] 阅读标签与内容标签分别勾选，宁少勿滥'
+    ].concat(commonTail);
+    const longSteps = [
       '【投稿步骤（电脑端）】',
       '1. 打开 fanqienovel.com → 登录 → 进入「作家专区 / 作品中心」',
       '2. 作品管理 → 创建新书 → 填写书名、分类、简介（用包内 01_简介.txt）',
@@ -1950,21 +2218,16 @@
       '   （新人 Lv.0/Lv.1 只能走完本/半连载签约，15 万或 30 万字整书审核）',
       '7. 签约前核实信息；一旦点了「申请签约」就不能改，要等 21 天状态退回',
       '',
-      '【手机端】番茄作家助手 App → 作品 → 新书 / 短故事 → 新建。',
+      '【手机端】番茄作家助手 App → 作品 → 新书 → 新建。',
       '',
       '【发布前自查】',
       '[ ] 单章正文 ≥ 1000 字',
       '[ ] 标题格式统一为「第X章 标题」',
       '[ ] 无重复段落、无 AI 高频词堆砌',
       '[ ] 字数达到主分类的签约门槛',
-      '[ ] 简介只保留一版（推荐版本二·情绪型），删掉「版本一/二/三」字样',
-      '',
-      '【合规提醒（重要）】',
-      '· 番茄没有公开投稿 API，自动批量上传属于平台明令打击的「大规模量产低质内容」，',
-      '  可能导致拒签、限流、下架甚至封号。本包只做整理，发布必须你在后台手动完成。',
-      '· 本书为 AI 辅助初稿，提交前请通读改写：核心创意、人物与文字需你亲自把关，',
-      '  确保原创性，避免被判「AI 粗制滥造」而不予签约。'
-    ].join('\n');
+      '[ ] 简介只保留一版（推荐版本二·情绪型），删掉「版本一/二/三」字样'
+    ].concat(commonTail);
+    const steps = (isShort(p) ? shortSteps : longSteps).join('\n');
 
     const manifest = [
       '='.repeat(40),
@@ -1980,7 +2243,8 @@
       '  01_简介.txt         推荐版本（情绪型），可直接复制进后台',
       '  02_标签方案.txt     阅读标签 + 内容标签',
       '  03_分章正文/        ' + p.chapters.length + ' 个 TXT，逐章上传用（按章号排序）',
-      '  04_全书正文.txt     全书合并版，供通读/备份',
+      '  04_全书正文.txt     全书合并版，供通读/备份' + (isShort(p) && p.chapters.length === 1 ? '（短篇单篇成稿，直接复制这个）' : ''),
+      '  05_投稿文案.txt     后台粘贴文案 + 编辑邮箱投稿邮件标题/正文',
       '  封面.jpg / 封面说明.txt',
       '  工程.json           原始工程，可导回工坊继续修改（不含 API Key）'
     ].join('\n');
@@ -1995,6 +2259,7 @@
     const fullHead = (p.title || '未命名作品') + '\n\n简介：' + syn2.replace(/\n+/g, ' ') + '\n\n';
     const full = fullHead + p.chapters.map(c => (c.title || '') + '\n\n' + (c.content || '')).join('\n\n\n');
     files.push({ name: root + '/04_全书正文.txt', data: full });
+    files.push({ name: root + '/05_投稿文案.txt', data: submissionPitch(p) + '\n' });
 
     if (cover && cover.data) {
       files.push({ name: root + '/封面.' + (cover.ext || 'jpg'), data: cover.data });
@@ -2224,8 +2489,14 @@
         if (id === 'f-target' || id === 'f-chapters') v = Number(v) || 0;
         p[SETUP_FIELDS[id]] = v;
         if (id === 'f-channel') {
-          p.genre = GENRES[v][0];
-          fillGenres(v, p.genre);
+          applyChannelPreset(p, v);
+          renderSetup();
+        } else if (id === 'f-target' && isShort(p)) {
+          p.planChapters = shortChapterCount(v);
+          $('f-chapters').value = p.planChapters;
+          renderShortHint();
+        } else if (id === 'f-chapters' && isShort(p)) {
+          renderShortHint();
         }
         p.updatedAt = Date.now();
         saveState(); renderProjects(); renderExport();
@@ -2336,6 +2607,7 @@
       copyText(text, '看稿报告已复制');
     });
     $('btnExportInfo').addEventListener('click', () => copyText(infoCard(project()), '投稿信息卡已复制'));
+    $('btnCopyPitch').addEventListener('click', () => copyText(submissionPitch(project()), '投稿文案已复制，可直接粘贴到后台或邮件'));
     $('copySynopsis').addEventListener('click', () => copyText($('synopsisText').textContent, '简介已复制'));
     $('copyTitles').addEventListener('click', () => copyText($('titleText').textContent, '书名候选已复制'));
 
@@ -2364,6 +2636,15 @@
       if (e.key === 'Escape') { closeSettings(); closeDeleteConfirm(); }
     });
   }
+
+  // 供浏览器控制台与本地自检使用，不改动原有流程
+  window.FanqieShort = {
+    isShort: isShort, shortTierLabel: shortTierLabel, shortChapterCount: shortChapterCount,
+    shortWritingMode: shortWritingMode, applyChannelPreset: applyChannelPreset,
+    packTags: packTags, submissionPitch: submissionPitch, buildSubmissionFiles: buildSubmissionFiles,
+    infoCard: infoCard, SHORT_WORD_MIN: SHORT_WORD_MIN, SHORT_ULTRA_MAX: SHORT_ULTRA_MAX,
+    SHORT_WORD_MAX: SHORT_WORD_MAX, SHORT_SINGLE_MAX: SHORT_SINGLE_MAX
+  };
 
   bind();
   renderAll();
