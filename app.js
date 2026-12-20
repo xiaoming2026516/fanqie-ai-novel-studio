@@ -23,6 +23,10 @@
 
   function uid() { return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
+  function emptyWorldIndex() {
+    return { characters: [], events: [], relations: [], rules: [], factions: [], chapters: [] };
+  }
+
   function newProject() {
     return {
       id: uid(),
@@ -31,8 +35,32 @@
       targetWords: 150000, planChapters: 50, taboos: '',
       synopsis: '', outline: '', chapters: [], activeChapterId: null,
       reviseChat: [], reviseBackup: null,
-      writerPrefs: '', reviewReport: '', humanReport: '',
+      writerPrefs: '', reviewReport: '', humanReport: '', worldIndex: emptyWorldIndex(),
       createdAt: Date.now(), updatedAt: Date.now()
+    };
+  }
+
+  function normalizeState(s) {
+    if (!s || !Array.isArray(s.projects) || !s.projects.length) return null;
+    s.projects.forEach(p => {
+      if (!Array.isArray(p.reviseChat)) p.reviseChat = [];
+      if (!p.reviseBackup) p.reviseBackup = null;
+      if (typeof p.writerPrefs !== 'string') p.writerPrefs = '';
+      if (typeof p.reviewReport !== 'string') p.reviewReport = '';
+      if (typeof p.humanReport !== 'string') p.humanReport = '';
+      if (!p.worldIndex) p.worldIndex = emptyWorldIndex();
+      if (!Array.isArray(p.worldIndex.characters)) p.worldIndex.characters = [];
+      if (!Array.isArray(p.worldIndex.events)) p.worldIndex.events = [];
+      if (!Array.isArray(p.worldIndex.relations)) p.worldIndex.relations = [];
+      if (!Array.isArray(p.worldIndex.rules)) p.worldIndex.rules = [];
+      if (!Array.isArray(p.worldIndex.factions)) p.worldIndex.factions = [];
+      if (!Array.isArray(p.worldIndex.chapters)) p.worldIndex.chapters = [];
+    });
+    return {
+      settings: Object.assign({}, defaultSettings, s.settings || {}),
+      projects: s.projects,
+      activeId: s.activeId || s.projects[0].id,
+      savedAt: s.savedAt || 0
     };
   }
 
@@ -40,25 +68,12 @@
     try {
       const raw = localStorage.getItem(STORE_KEY);
       if (raw) {
-        const s = JSON.parse(raw);
-        if (s && Array.isArray(s.projects) && s.projects.length) {
-          s.projects.forEach(p => {
-            if (!Array.isArray(p.reviseChat)) p.reviseChat = [];
-            if (!p.reviseBackup) p.reviseBackup = null;
-            if (typeof p.writerPrefs !== 'string') p.writerPrefs = '';
-            if (typeof p.reviewReport !== 'string') p.reviewReport = '';
-            if (typeof p.humanReport !== 'string') p.humanReport = '';
-          });
-          return {
-            settings: Object.assign({}, defaultSettings, s.settings || {}),
-            projects: s.projects,
-            activeId: s.activeId || s.projects[0].id
-          };
-        }
+        const s = normalizeState(JSON.parse(raw));
+        if (s) return s;
       }
     } catch (e) { console.warn('读取本地数据失败', e); }
     const p = newProject();
-    return { settings: Object.assign({}, defaultSettings), projects: [p], activeId: p.id };
+    return { settings: Object.assign({}, defaultSettings), projects: [p], activeId: p.id, savedAt: 0 };
   }
 
   let state = loadState();
@@ -66,13 +81,38 @@
   let busy = false;
   let manageMode = false;
   let pendingDeleteIds = [];
+  let idbReady = false;
+  let idbFailed = false;
 
   function saveState() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
+      state.savedAt = Date.now();
       try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
-      catch (e) { toast('本地存储写入失败：' + e.message, true); }
+      catch (e) {
+        if (!idbReady) toast('本地存储写入失败：' + e.message, true);
+      }
+      if (idbReady && window.FanqieDB) {
+        window.FanqieDB.set('state', state).catch(() => {});
+      }
     }, 120);
+  }
+
+  async function initStorage() {
+    if (!window.FanqieDB || !window.FanqieDB.available()) { idbFailed = true; return; }
+    try {
+      const remote = await window.FanqieDB.get('state');
+      const local = normalizeState(JSON.parse(localStorage.getItem(STORE_KEY) || 'null'));
+      if (remote && (!local || (remote.savedAt || 0) > (local.savedAt || 0))) {
+        const s = normalizeState(remote);
+        if (s) { state = s; renderAll(); renderRules(); }
+      }
+      idbReady = true;
+      await window.FanqieDB.set('state', state);
+    } catch (e) {
+      idbFailed = true;
+      console.warn('IndexedDB 不可用，沿用 localStorage', e);
+    }
   }
 
   function project() {
@@ -418,6 +458,7 @@
       });
       c.content = (out || full).trim();
       saveState();
+      await autoExtractChapter(p, index, quiet);
       renderCheckBar(); renderExport(); renderProjects();
       if (!quiet) toast('本章已生成，请通读改写');
       return true;
@@ -464,6 +505,7 @@
       c.content = (out || full).trim();
       $('f-content').value = c.content;
       saveState(); renderCheckBar(); renderExport();
+      await autoExtractChapter(p, p.chapters.indexOf(c), false);
       toast('精修完成');
     } catch (e) { toast('精修失败：' + e.message, true); $('f-content').value = original; }
     finally { setBusy(false); hideLoading(); }
@@ -496,6 +538,7 @@
       c.content = prev + '\n' + (out || full).trim();
       $('f-content').value = c.content;
       saveState(); renderCheckBar(); renderExport();
+      await autoExtractChapter(p, p.chapters.indexOf(c), false);
       toast('续写已追加');
     } catch (e) { toast('续写失败：' + e.message, true); }
     finally { setBusy(false); hideLoading(); }
@@ -638,6 +681,330 @@
     $('humanReport').textContent = p.humanReport;
     saveState();
     toast('人工感体检完成');
+  }
+
+  /* ---------- 世界观索引：每章增量抽取 ---------- */
+  function parseJsonObject(text) {
+    let t = String(text || '').trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+    const a = t.indexOf('{'), b = t.lastIndexOf('}');
+    if (a < 0 || b <= a) throw new Error('模型未返回有效的设定 JSON');
+    return JSON.parse(t.slice(a, b + 1));
+  }
+
+  const WORLD_SYSTEM = [
+    '你是长篇小说设定档案管理员，负责把章节正文压缩成结构化索引。',
+    '只抽取本章明确出现或明确暗示的信息，禁止编造、补全或推测未写出的内容。',
+    '只输出一个 JSON 对象，不要 Markdown 代码块，不要解释文字。',
+    '字段：characters(人物), events(事件时间线), relations(人物关系), rules(世界规则/金手指), factions(组织势力)。',
+    '每个元素都要带 firstChapter、fromChapter 或 chapter，填本章章号。没有内容的类型返回空数组。'
+  ].join('\n');
+
+  function normText(v) { return String(v == null ? '' : v).trim(); }
+  function asArray(v) { return Array.isArray(v) ? v : []; }
+  function uniqAdd(target, values) {
+    values.forEach(v => { if (v && target.indexOf(v) < 0) target.push(v); });
+  }
+
+  function mergeWorldIndex(w, data, chapterNo, chapterId, chapterTitle) {
+    if (!w) return;
+    const drop = list => asArray(list).filter(it => Number(it.sourceChapter) !== chapterNo);
+    w.characters = drop(w.characters);
+    w.events = drop(w.events);
+    w.relations = drop(w.relations);
+    w.rules = drop(w.rules);
+    w.factions = drop(w.factions);
+
+    asArray(data.characters).forEach(x => {
+      const name = normText(x.name); if (!name) return;
+      const traits = asArray(x.traits).map(normText).filter(Boolean);
+      const aliases = asArray(x.alias).map(normText).filter(Boolean);
+      const old = w.characters.find(c => normText(c.name) === name);
+      if (old) {
+        uniqAdd(old.alias, aliases);
+        uniqAdd(old.traits, traits);
+        if (normText(x.role)) old.role = normText(x.role);
+        old.firstChapter = Math.min(old.firstChapter || chapterNo, chapterNo);
+      } else {
+        w.characters.push({
+          id: uid(), name: name, alias: aliases, role: normText(x.role), traits: traits,
+          firstChapter: chapterNo, sourceChapter: chapterNo
+        });
+      }
+    });
+
+    asArray(data.events).forEach(x => {
+      const event = normText(x.event); if (!event) return;
+      if (w.events.some(e => Number(e.sourceChapter) === chapterNo && normText(e.event) === event)) return;
+      w.events.push({
+        id: uid(), chapter: chapterNo, event: event,
+        time: normText(x.time), location: normText(x.location), sourceChapter: chapterNo
+      });
+    });
+
+    asArray(data.relations).forEach(x => {
+      const a = normText(x.a), b = normText(x.b), type = normText(x.type) || '关联';
+      if (!a || !b) return;
+      const note = normText(x.note);
+      const old = w.relations.find(r => normText(r.a) === a && normText(r.b) === b && normText(r.type) === type);
+      if (old) {
+        if (note && note !== old.note) old.note = old.note ? old.note + '；' + note : note;
+        old.fromChapter = Math.min(old.fromChapter || chapterNo, chapterNo);
+      } else {
+        w.relations.push({
+          id: uid(), a: a, b: b, type: type, note: note,
+          fromChapter: chapterNo, sourceChapter: chapterNo
+        });
+      }
+    });
+
+    asArray(data.rules).forEach(x => {
+      const name = normText(x.name), content = normText(x.content);
+      if (!name && !content) return;
+      const key = name || content.slice(0, 12);
+      const old = w.rules.find(r => normText(r.name) === key);
+      const cost = normText(x.cost);
+      if (old) {
+        if (content && content !== old.content) old.content = content;
+        if (cost && cost !== old.cost) old.cost = cost;
+        old.firstChapter = Math.min(old.firstChapter || chapterNo, chapterNo);
+      } else {
+        w.rules.push({
+          id: uid(), name: key, content: content, cost: cost,
+          firstChapter: chapterNo, sourceChapter: chapterNo
+        });
+      }
+    });
+
+    asArray(data.factions).forEach(x => {
+      const name = normText(x.name); if (!name) return;
+      const desc = normText(x.desc);
+      const old = w.factions.find(f => normText(f.name) === name);
+      if (old) {
+        if (desc && desc !== old.desc) old.desc = desc;
+        old.firstChapter = Math.min(old.firstChapter || chapterNo, chapterNo);
+      } else {
+        w.factions.push({
+          id: uid(), name: name, desc: desc,
+          firstChapter: chapterNo, sourceChapter: chapterNo
+        });
+      }
+    });
+
+    w.chapters = asArray(w.chapters).filter(c => Number(c.no) !== chapterNo && c.id !== chapterId);
+    w.chapters.push({ id: chapterId, no: chapterNo, title: normText(chapterTitle), at: Date.now() });
+    w.updatedAt = Date.now();
+  }
+
+  async function autoExtractChapter(p, index, quiet) {
+    const c = p.chapters[index];
+    if (!c || !c.content.trim()) return false;
+    if (!state.settings.apiKey && location.port !== '8787') return false;
+    try {
+      const out = await callLLM(WORLD_SYSTEM, [
+        '【本章章号】第' + (index + 1) + '章',
+        '【章节标题】' + normText(c.title),
+        '【本章正文】',
+        String(c.content).slice(0, 9000)
+      ].join('\n'), { maxTokens: 2200, temperature: 0.2 });
+      const data = parseJsonObject(out);
+      if (!p.worldIndex) p.worldIndex = emptyWorldIndex();
+      mergeWorldIndex(p.worldIndex, data, index + 1, c.id, c.title);
+      saveState();
+      if (!quiet) renderWorld();
+      return true;
+    } catch (e) {
+      if (!quiet) console.warn('世界观抽取失败', e);
+      return false;
+    }
+  }
+
+  let worldRebuildArmed = false;
+  async function refreshWorld(scope) {
+    if (!assertReady()) return;
+    const p = project();
+    if (scope === 'chapter') {
+      const c = currentChapter(p);
+      if (!c || !c.content.trim()) { toast('当前章节还没有正文', true); return; }
+      setBusy(true); showLoading('正在抽取本章设定……', true);
+      const ok = await autoExtractChapter(p, p.chapters.indexOf(c), false);
+      setBusy(false); hideLoading();
+      toast(ok ? '本章设定已更新' : '抽取失败，请检查接口或重试', !ok);
+      return;
+    }
+    if (!p.chapters.length) { toast('还没有章节可重建', true); return; }
+    setBusy(true);
+    let n = 0;
+    try {
+      for (let i = 0; i < p.chapters.length; i++) {
+        showLoading('重建索引 ' + (i + 1) + '/' + p.chapters.length + '……', true);
+        if (await autoExtractChapter(p, i, true)) n++;
+      }
+      renderWorld();
+      toast('索引重建完成：' + n + '/' + p.chapters.length + ' 章');
+    } catch (e) { toast('重建失败：' + e.message, true); }
+    finally { setBusy(false); hideLoading(); }
+  }
+
+  function armWorldRebuild() {
+    if (!worldRebuildArmed) {
+      worldRebuildArmed = true;
+      $('btnWorldRebuild').textContent = '确认重建（耗 token）';
+      toast('再点一次确认；全书重建会逐章调用接口');
+      setTimeout(() => {
+        worldRebuildArmed = false;
+        if ($('btnWorldRebuild')) $('btnWorldRebuild').textContent = '重建全书索引';
+      }, 5000);
+      return;
+    }
+    worldRebuildArmed = false;
+    $('btnWorldRebuild').textContent = '重建全书索引';
+    refreshWorld('book');
+  }
+
+  function worldItemHtml(kind, item, body) {
+    const no = item.chapter || item.firstChapter || item.fromChapter || '';
+    return '<div class="world-item"><div>' + body + '</div>' +
+      '<div class="ops">' +
+      '<button class="btn ghost sm" data-jump="' + esc(no) + '">跳章</button>' +
+      '<button class="btn ghost sm" data-del="' + kind + ':' + esc(item.id) + '">移除</button>' +
+      '</div></div>';
+  }
+
+  function renderWorldGraph(w) {
+    const chars = asArray(w.characters).slice();
+    const degree = {};
+    asArray(w.relations).forEach(r => {
+      degree[r.a] = (degree[r.a] || 0) + 1;
+      degree[r.b] = (degree[r.b] || 0) + 1;
+    });
+    chars.sort((a, b) => (degree[b.name] || 0) - (degree[a.name] || 0));
+    const nodes = chars.slice(0, 14);
+    if (!nodes.length) {
+      $('worldGraph').innerHTML = '<div class="world-empty">还没有人物卡。生成章节后会自动出现在这里。</div>';
+      return;
+    }
+    const rels = asArray(w.relations).filter(r =>
+      nodes.some(n => n.name === r.a) && nodes.some(n => n.name === r.b));
+    const cx = 340, cy = 185, R = 130;
+    const pos = {};
+    nodes.forEach((n, i) => {
+      const a = (i / nodes.length) * Math.PI * 2 - Math.PI / 2;
+      pos[n.name] = { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) };
+    });
+    let svg = '<svg viewBox="0 0 680 380" xmlns="http://www.w3.org/2000/svg">';
+    rels.forEach(r => {
+      const p1 = pos[r.a], p2 = pos[r.b];
+      if (!p1 || !p2) return;
+      svg += '<line class="edge" x1="' + p1.x.toFixed(1) + '" y1="' + p1.y.toFixed(1) +
+        '" x2="' + p2.x.toFixed(1) + '" y2="' + p2.y.toFixed(1) + '"><title>' +
+        esc(r.a + ' — ' + r.type + ' — ' + r.b + (r.note ? '：' + r.note : '')) + '</title></line>';
+    });
+    nodes.forEach(n => {
+      const q = pos[n.name];
+      svg += '<g class="node" data-jump="' + esc(n.firstChapter || '') + '">' +
+        '<circle cx="' + q.x.toFixed(1) + '" cy="' + q.y.toFixed(1) + '" r="21"></circle>' +
+        '<text x="' + q.x.toFixed(1) + '" y="' + q.y.toFixed(1) + '">' + esc(n.name.slice(0, 6)) + '</text>' +
+        '<title>' + esc(n.name + '（首见第' + (n.firstChapter || '?') + '章）') + '</title></g>';
+    });
+    svg += '</svg>';
+    $('worldGraph').innerHTML = svg;
+  }
+
+  function renderWorld() {
+    if (!$('worldStatus')) return;
+    const p = project();
+    const w = p.worldIndex || emptyWorldIndex();
+    const mode = idbReady ? 'IndexedDB' : (idbFailed ? 'localStorage（IndexedDB 不可用）' : 'localStorage（迁移中）');
+    $('worldStatus').textContent =
+      '已索引 ' + asArray(w.chapters).length + '/' + p.chapters.length + ' 章 · 人物 ' + asArray(w.characters).length +
+      ' · 事件 ' + asArray(w.events).length + ' · 关系 ' + asArray(w.relations).length +
+      ' · 规则 ' + asArray(w.rules).length + ' · 势力 ' + asArray(w.factions).length +
+      ' · 存储：' + mode + (w.updatedAt ? ' · 最近更新 ' + new Date(w.updatedAt).toLocaleString('zh-CN') : '');
+
+    const put = (id, items, fn, empty) => {
+      $(id).innerHTML = items.length ? items.map(fn).join('') : '<div class="world-empty">' + empty + '</div>';
+    };
+    put('worldCharacters', asArray(w.characters), c => worldItemHtml('characters', c,
+      '<b>' + esc(c.name) + '</b>' + (c.role ? ' · ' + esc(c.role) : '') +
+      (asArray(c.alias).length ? '<div class="meta">别名：' + esc(c.alias.join('、')) + '</div>' : '') +
+      (asArray(c.traits).length ? '<div>特征：' + esc(c.traits.join('、')) + '</div>' : '') +
+      '<div class="meta">首见第 ' + esc(c.firstChapter || '?') + ' 章</div>'), '还没有人物卡。');
+
+    put('worldTimeline', asArray(w.events).slice().sort((a, b) => (a.chapter || 0) - (b.chapter || 0)), e => worldItemHtml('events', e,
+      '<b>第 ' + esc(e.chapter || '?') + ' 章</b> · ' + esc(e.event) +
+      (e.time ? '<div class="meta">时间：' + esc(e.time) + '</div>' : '') +
+      (e.location ? '<div class="meta">地点：' + esc(e.location) + '</div>' : '')), '还没有事件时间线。');
+
+    put('worldRelations', asArray(w.relations), r => worldItemHtml('relations', r,
+      '<b>' + esc(r.a) + '</b> — ' + esc(r.type) + ' → <b>' + esc(r.b) + '</b>' +
+      (r.note ? '<div>' + esc(r.note) + '</div>' : '') +
+      '<div class="meta">起点：第 ' + esc(r.fromChapter || '?') + ' 章</div>'), '还没有人物关系。');
+
+    put('worldRules', asArray(w.rules), r => worldItemHtml('rules', r,
+      '<b>' + esc(r.name) + '</b>' + (r.content ? '<div>' + esc(r.content) + '</div>' : '') +
+      (r.cost ? '<div class="meta">代价 / 限制：' + esc(r.cost) + '</div>' : '') +
+      '<div class="meta">首见第 ' + esc(r.firstChapter || '?') + ' 章</div>'), '还没有世界规则。');
+
+    put('worldFactions', asArray(w.factions), f => worldItemHtml('factions', f,
+      '<b>' + esc(f.name) + '</b>' + (f.desc ? '<div>' + esc(f.desc) + '</div>' : '') +
+      '<div class="meta">首见第 ' + esc(f.firstChapter || '?') + ' 章</div>'), '还没有组织势力。');
+
+    renderWorldGraph(w);
+  }
+
+  function jumpToChapter(no) {
+    const n = Number(no);
+    if (!n) { toast('该条目没有章号', true); return; }
+    const p = project();
+    const c = p.chapters[n - 1];
+    if (!c) { toast('第 ' + n + ' 章不存在', true); return; }
+    p.activeChapterId = c.id;
+    saveState(); renderWrite(); switchTab('write');
+  }
+
+  function worldMarkdown() {
+    const p = project(), w = p.worldIndex || emptyWorldIndex();
+    const L = ['# ' + (p.title || '未命名作品') + ' · 世界观设定集', '',
+      '> 由番茄 AI 小说工坊自动抽取，已索引 ' + asArray(w.chapters).length + '/' + p.chapters.length +
+      ' 章。抽取结果可能有遗漏或误判，请人工核对。', ''];
+    const sec = (title, items, fn) => {
+      L.push('## ' + title, '');
+      if (!items.length) L.push('（暂无）', '');
+      else items.forEach(x => { L.push('- ' + fn(x)); });
+      L.push('');
+    };
+    sec('人物卡', asArray(w.characters), c =>
+      c.name + (c.role ? '（' + c.role + '）' : '') +
+      (asArray(c.alias).length ? '，别名：' + c.alias.join('、') : '') +
+      (asArray(c.traits).length ? '，特征：' + c.traits.join('、') : '') +
+      '，首见第 ' + (c.firstChapter || '?') + ' 章');
+    sec('事件时间线', asArray(w.events).slice().sort((a, b) => (a.chapter || 0) - (b.chapter || 0)), e =>
+      '第 ' + e.chapter + ' 章：' + e.event + (e.time ? '（时间：' + e.time + '）' : '') + (e.location ? '（地点：' + e.location + '）' : ''));
+    sec('人物关系', asArray(w.relations), r =>
+      r.a + ' — ' + r.type + ' → ' + r.b + (r.note ? '：' + r.note : '') + '（第 ' + (r.fromChapter || '?') + ' 章起）');
+    sec('世界规则 / 金手指', asArray(w.rules), r =>
+      r.name + (r.content ? '：' + r.content : '') + (r.cost ? '；代价/限制：' + r.cost : '') + '（第 ' + (r.firstChapter || '?') + ' 章）');
+    sec('组织势力', asArray(w.factions), f => f.name + (f.desc ? '：' + f.desc : '') + '（第 ' + (f.firstChapter || '?') + ' 章）');
+    return L.join('\n');
+  }
+
+  function worldHtml() {
+    const md = worldMarkdown();
+    const body = md.split('\n').map(line => {
+      if (line.startsWith('# ')) return '<h1>' + esc(line.slice(2)) + '</h1>';
+      if (line.startsWith('## ')) return '<h2>' + esc(line.slice(3)) + '</h2>';
+      if (line.startsWith('> ')) return '<blockquote>' + esc(line.slice(2)) + '</blockquote>';
+      if (line.startsWith('- ')) return '<li>' + esc(line.slice(2)) + '</li>';
+      if (!line.trim()) return '';
+      return '<p>' + esc(line) + '</p>';
+    }).join('\n');
+    return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
+      '<title>世界观设定集</title><style>' +
+      'body{max-width:860px;margin:40px auto;padding:0 20px;font:15px/1.9 -apple-system,"Microsoft YaHei",sans-serif;color:#2b2723}' +
+      'h1{font-size:26px;border-bottom:2px solid #b4553d;padding-bottom:10px}' +
+      'h2{font-size:19px;margin-top:30px;color:#8a4b36}' +
+      'blockquote{background:#faf6ef;border-left:4px solid #d9b98f;padding:10px 14px;color:#6b6157}' +
+      'li{margin:5px 0}</style></head><body>' + body + '</body></html>';
   }
 
   async function batchGenerate() {
@@ -1106,7 +1473,7 @@
   }
 
   function renderAll() {
-    renderProjects(); renderSetup(); renderOutline(); renderWrite(); renderExport(); renderRevise(); renderStudio();
+    renderProjects(); renderSetup(); renderOutline(); renderWrite(); renderExport(); renderRevise(); renderStudio(); renderWorld();
   }
 
   /* ---------- 导出 ---------- */
@@ -1349,24 +1716,47 @@
     }
   }
 
+  function switchTab(name) {
+    document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+    document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + name));
+    if (name === 'export') renderExport();
+    if (name === 'revise') renderRevise();
+    if (name === 'rules') renderRules();
+    if (name === 'studio') renderStudio();
+    if (name === 'world') renderWorld();
+  }
+
   /* ---------- 事件绑定 ---------- */
   function bind() {
     $('tabs').addEventListener('click', e => {
       const tab = e.target.closest('.tab');
       if (!tab || busy) return;
-      document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t === tab));
-      document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + tab.dataset.tab));
-      if (tab.dataset.tab === 'export') renderExport();
-      if (tab.dataset.tab === 'revise') renderRevise();
-      if (tab.dataset.tab === 'rules') renderRules();
-      if (tab.dataset.tab === 'studio') renderStudio();
+      switchTab(tab.dataset.tab);
     });
 
-    $('btnRulesTop').addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === 'rules'));
-      document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-rules'));
-      renderRules();
+    $('btnWorldTop').addEventListener('click', () => switchTab('world'));
+    $('btnWorldRefresh').addEventListener('click', () => refreshWorld('chapter'));
+    $('btnWorldRebuild').addEventListener('click', armWorldRebuild);
+    $('btnWorldExportMd').addEventListener('click', () => {
+      const name = (project().title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '-世界观设定集.md';
+      download(name, worldMarkdown()); toast('Markdown 设定集已导出');
     });
+    $('btnWorldExportHtml').addEventListener('click', () => {
+      const name = (project().title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '-世界观设定集.html';
+      download(name, worldHtml()); toast('HTML 设定集已导出');
+    });
+    $('panel-world').addEventListener('click', e => {
+      const jump = e.target.closest('[data-jump]');
+      if (jump) { jumpToChapter(jump.dataset.jump); return; }
+      const del = e.target.closest('[data-del]');
+      if (!del) return;
+      const parts = del.dataset.del.split(':');
+      const w = project().worldIndex;
+      if (!w || !Array.isArray(w[parts[0]])) return;
+      w[parts[0]] = w[parts[0]].filter(x => x.id !== parts[1]);
+      saveState(); renderWorld(); toast('已从索引移除（正文未改动）');
+    });
+    $('btnRulesTop').addEventListener('click', () => switchTab('rules'));
 
     $('btnNew').addEventListener('click', () => {
       if (busy) return;
@@ -1416,6 +1806,11 @@
             if (typeof p.writerPrefs !== 'string') p.writerPrefs = '';
             if (typeof p.reviewReport !== 'string') p.reviewReport = '';
             if (typeof p.humanReport !== 'string') p.humanReport = '';
+            const w = p.worldIndex || emptyWorldIndex();
+            ['characters', 'events', 'relations', 'rules', 'factions', 'chapters'].forEach(k => {
+              if (!Array.isArray(w[k])) w[k] = [];
+            });
+            p.worldIndex = w;
           });
           state.projects = arr.concat(state.projects);
           state.activeId = arr[0].id;
@@ -1567,7 +1962,7 @@
         temperature: Number($('s-temp').value),
         stream: $('s-stream').checked
       };
-      localStorage.setItem(STORE_KEY, JSON.stringify(state));
+      saveState();
       closeSettings(); toast('API 设置已保存');
     });
 
@@ -1579,4 +1974,5 @@
   bind();
   renderAll();
   renderRules();
+  initStorage();
 })();

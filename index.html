@@ -17,6 +17,7 @@
       </div>
     </div>
     <div class="top-actions">
+      <button class="btn accent" id="btnWorldTop">世界观 / 关系图</button>
       <button class="btn ghost" id="btnRulesTop">平台规则</button>
       <button class="btn ghost" id="btnImport">导入工程</button>
       <button class="btn ghost" id="btnExportProject">导出工程</button>
@@ -57,6 +58,7 @@
         <button class="tab" data-tab="export">⑤ 投稿导出</button>
         <button class="tab" data-tab="rules">⑥ 平台规则</button>
         <button class="tab" data-tab="studio">⑦ AI 编辑室</button>
+        <button class="tab" data-tab="world">⑧ 世界观 / 关系图</button>
       </nav>
 
       <!-- ① 作品设定 -->
@@ -392,6 +394,34 @@
           <p class="muted">这是本地文字规律统计，不等于平台检测结果。真正的「人工感」仍靠你亲自改写与把关。</p>
         </div>
       </section>
+
+      <!-- ⑧ 世界观 / 关系图 -->
+      <section class="panel" id="panel-world">
+        <div class="panel-head">
+          <div>
+            <h2>世界观 / 人物关系</h2>
+            <p>每章生成后自动抽取并合并；查看这里不消耗 token，旧工程可用「重建全书索引」补建。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn primary sm" id="btnWorldRefresh">刷新本章索引</button>
+            <button class="btn ghost sm" id="btnWorldRebuild">重建全书索引</button>
+            <button class="btn ghost sm" id="btnWorldExportMd">导出 Markdown</button>
+            <button class="btn ghost sm" id="btnWorldExportHtml">导出 HTML</button>
+          </div>
+        </div>
+        <div class="notice info" id="worldStatus">正在读取索引……</div>
+        <div class="world-grid">
+          <div class="card world-graph-card">
+            <h3>人物关系图</h3>
+            <div id="worldGraph" class="world-graph"></div>
+          </div>
+          <div class="card"><h3>人物卡</h3><div id="worldCharacters" class="world-list"></div></div>
+          <div class="card"><h3>事件时间线</h3><div id="worldTimeline" class="world-list"></div></div>
+          <div class="card"><h3>关系清单</h3><div id="worldRelations" class="world-list"></div></div>
+          <div class="card"><h3>世界规则 / 金手指</h3><div id="worldRules" class="world-list"></div></div>
+          <div class="card"><h3>组织势力</h3><div id="worldFactions" class="world-list"></div></div>
+        </div>
+      </section>
     </main>
   </div>
 </div>
@@ -466,6 +496,7 @@
 <div id="loading" class="loading hidden"><div class="spinner"></div><span id="loadingText">正在生成……</span></div>
 
 <script src="zip.js"></script>
+<script src="db.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
