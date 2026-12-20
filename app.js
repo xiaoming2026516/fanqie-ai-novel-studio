@@ -24,7 +24,10 @@
   function uid() { return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
   function emptyWorldIndex() {
-    return { characters: [], events: [], relations: [], rules: [], factions: [], chapters: [] };
+    return {
+      characters: [], events: [], relations: [], rules: [], factions: [], chapters: [],
+      baseline: null, setupSignature: '', baselineAt: 0
+    };
   }
 
   function newProject() {
@@ -55,6 +58,9 @@
       if (!Array.isArray(p.worldIndex.rules)) p.worldIndex.rules = [];
       if (!Array.isArray(p.worldIndex.factions)) p.worldIndex.factions = [];
       if (!Array.isArray(p.worldIndex.chapters)) p.worldIndex.chapters = [];
+      if (p.worldIndex.baseline === undefined || p.worldIndex.baseline === null) p.worldIndex.baseline = null;
+      if (typeof p.worldIndex.setupSignature !== 'string') p.worldIndex.setupSignature = '';
+      if (typeof p.worldIndex.baselineAt !== 'number') p.worldIndex.baselineAt = 0;
     });
     return {
       settings: Object.assign({}, defaultSettings, s.settings || {}),
@@ -691,18 +697,50 @@
     return JSON.parse(t.slice(a, b + 1));
   }
 
+  const WORLD_FIELDS = [
+    '固定字段（缺项返回空数组）：',
+    'characters: [{name,alias:[],role,traits:[],firstChapter}] 本章出现或被明确提到的人物；alias 收称呼、简称、外号。',
+    'events: [{chapter,event,time,location}] 本章关键事件，一条一句。',
+    'relations: [{a,b,type,note,fromChapter}] 人物关系；a、b 填人物姓名或 alias 里的称呼；type 用 2—6 字中文（如 师徒、债主与欠债人、宿敌、同盟、父子、上下级）；note 写清本章哪句话或哪个动作体现该关系。',
+    'rules: [{name,content,cost,firstChapter}] 本章新出现的世界规则、金手指能力或代价。',
+    'factions: [{name,desc,firstChapter}] 本章新出现的组织、势力或地点势力。'
+  ].join('\n');
+
   const WORLD_SYSTEM = [
-    '你是长篇小说设定档案管理员，负责把章节正文压缩成结构化索引。',
-    '只抽取本章明确出现或明确暗示的信息，禁止编造、补全或推测未写出的内容。',
-    '只输出一个 JSON 对象，不要 Markdown 代码块，不要解释文字。',
-    '字段：characters(人物), events(事件时间线), relations(人物关系), rules(世界规则/金手指), factions(组织势力)。',
-    '每个元素都要带 firstChapter、fromChapter 或 chapter，填本章章号。没有内容的类型返回空数组。'
+    '你是长篇小说设定档案管理员，把一章正文压缩成结构化索引。只输出一个 JSON 对象，不要代码块、不要解释文字。',
+    WORLD_FIELDS,
+    '重要：人物关系不要只列人名。只要本章有对话、动作、称呼、心理活动能体现两人关系，就必须写进 relations，并在 note 里写出依据；依据不足的不要编造。',
+    '规则与势力同理：本章明确展示了新规则/新组织才写入，没有就返回空数组（全书基线另由设定生成，不要重复抄基线内容）。',
+    '示例：{"characters":[{"name":"郝运","alias":["小运"],"role":"主角","traits":["谨慎"],"firstChapter":1}],"events":[{"chapter":1,"event":"郝运在旧楼收到一张欠条","time":"子时","location":"旧楼"}],"relations":[{"a":"郝运","b":"周立","type":"债主与欠债人","note":"周立登门说欠债须以阳寿偿还","fromChapter":1}],"rules":[{"name":"欠阴账","content":"欠债须以阳寿偿还","cost":"折寿","firstChapter":1}],"factions":[]}',
+    '所有 firstChapter / fromChapter / chapter 都填【本章章号】。'
+  ].join('\n');
+
+  const SETUP_SYSTEM = [
+    '你是长篇小说设定档案管理员。根据作品设定建立全书世界观基线。只输出一个 JSON 对象，不要代码块、不要解释文字。',
+    WORLD_FIELDS,
+    '重点：rules 要把金手指的能力、限制、代价拆成一条条独立规则；factions 要列出设定中明确写出的组织、势力、地点势力。',
+    'characters 收录设定中明确写出的主角、反派、重要配角；relations 按设定里明确的身份与对立关系生成，type 用 2—6 字中文。',
+    'events 从大纲抽关键节点。所有 firstChapter / fromChapter / chapter 一律填 0，表示来自作品设定而非正文章节。',
+    '禁止编造设定里没有的内容；信息不足的字段返回空数组。'
   ].join('\n');
 
   function normText(v) { return String(v == null ? '' : v).trim(); }
   function asArray(v) { return Array.isArray(v) ? v : []; }
   function uniqAdd(target, values) {
     values.forEach(v => { if (v && target.indexOf(v) < 0) target.push(v); });
+  }
+  function cleanName(v) { return normText(v).replace(/[（(][^）)]*[）)]/g, '').trim(); }
+  function resolveWorldName(name, chars) {
+    const s = normText(name);
+    if (!s) return '';
+    const list = asArray(chars);
+    const hit = list.find(c => cleanName(c.name) === s);
+    if (hit) return normText(hit.name);
+    const aliasHit = list.find(c => asArray(c.alias).some(a => cleanName(a) === s));
+    if (aliasHit) return normText(aliasHit.name);
+    const contain = list.find(c => s.indexOf(cleanName(c.name)) >= 0 || cleanName(c.name).indexOf(s) >= 0);
+    if (contain) return normText(contain.name);
+    return s;
   }
 
   function mergeWorldIndex(w, data, chapterNo, chapterId, chapterTitle) {
@@ -723,7 +761,7 @@
         uniqAdd(old.alias, aliases);
         uniqAdd(old.traits, traits);
         if (normText(x.role)) old.role = normText(x.role);
-        old.firstChapter = Math.min(old.firstChapter || chapterNo, chapterNo);
+        if (chapterNo > 0) old.firstChapter = Math.min(old.firstChapter || chapterNo, chapterNo);
       } else {
         w.characters.push({
           id: uid(), name: name, alias: aliases, role: normText(x.role), traits: traits,
@@ -742,13 +780,13 @@
     });
 
     asArray(data.relations).forEach(x => {
-      const a = normText(x.a), b = normText(x.b), type = normText(x.type) || '关联';
+      const a = resolveWorldName(x.a, w.characters), b = resolveWorldName(x.b, w.characters), type = normText(x.type) || '关联';
       if (!a || !b) return;
       const note = normText(x.note);
       const old = w.relations.find(r => normText(r.a) === a && normText(r.b) === b && normText(r.type) === type);
       if (old) {
         if (note && note !== old.note) old.note = old.note ? old.note + '；' + note : note;
-        old.fromChapter = Math.min(old.fromChapter || chapterNo, chapterNo);
+        if (chapterNo > 0) old.fromChapter = Math.min(old.fromChapter || chapterNo, chapterNo);
       } else {
         w.relations.push({
           id: uid(), a: a, b: b, type: type, note: note,
@@ -766,7 +804,7 @@
       if (old) {
         if (content && content !== old.content) old.content = content;
         if (cost && cost !== old.cost) old.cost = cost;
-        old.firstChapter = Math.min(old.firstChapter || chapterNo, chapterNo);
+        if (chapterNo > 0) old.firstChapter = Math.min(old.firstChapter || chapterNo, chapterNo);
       } else {
         w.rules.push({
           id: uid(), name: key, content: content, cost: cost,
@@ -781,7 +819,7 @@
       const old = w.factions.find(f => normText(f.name) === name);
       if (old) {
         if (desc && desc !== old.desc) old.desc = desc;
-        old.firstChapter = Math.min(old.firstChapter || chapterNo, chapterNo);
+        if (chapterNo > 0) old.firstChapter = Math.min(old.firstChapter || chapterNo, chapterNo);
       } else {
         w.factions.push({
           id: uid(), name: name, desc: desc,
@@ -790,15 +828,87 @@
       }
     });
 
-    w.chapters = asArray(w.chapters).filter(c => Number(c.no) !== chapterNo && c.id !== chapterId);
-    w.chapters.push({ id: chapterId, no: chapterNo, title: normText(chapterTitle), at: Date.now() });
+    if (chapterNo > 0) {
+      w.chapters = asArray(w.chapters).filter(c => Number(c.no) !== chapterNo && c.id !== chapterId);
+      w.chapters.push({ id: chapterId, no: chapterNo, title: normText(chapterTitle), at: Date.now() });
+    }
     w.updatedAt = Date.now();
+  }
+
+  /* ---------- 设定基线：从作品设定一次性建立世界观底稿 ---------- */
+  const SETUP_KEYS = ['title', 'channel', 'genre', 'hook', 'gold', 'hero', 'villain', 'taboos', 'synopsis', 'outline', 'style', 'pov'];
+
+  function setupSignatureOf(p) {
+    return SETUP_KEYS.map(k => String(p[k] == null ? '' : p[k]).trim()).join('\u0001');
+  }
+  function hasSetup(p) {
+    return ['hook', 'gold', 'hero', 'villain', 'synopsis', 'outline']
+      .some(k => !!String(p[k] || '').trim());
+  }
+  function setupUserText(p) {
+    return [
+      '【书名】' + normText(p.title),
+      '【频道 / 题材】' + normText(p.channel) + ' / ' + normText(p.genre),
+      '【卖点 / 钩子】' + normText(p.hook),
+      '【金手指 / 核心设定】' + normText(p.gold),
+      '【主角】' + normText(p.hero),
+      '【反派】' + normText(p.villain),
+      '【风格 / 视角】' + normText(p.style) + ' / ' + normText(p.pov),
+      '【禁区 / 禁忌】' + normText(p.taboos),
+      '【简介】' + normText(p.synopsis),
+      '【大纲】' + String(p.outline || '').slice(0, 12000)
+    ].join('\n');
+  }
+  function clearSetupItems(w) {
+    ['characters', 'events', 'relations', 'rules', 'factions'].forEach(k => {
+      w[k] = asArray(w[k]).filter(it => it.origin !== 'setup' && Number(it.sourceChapter) !== 0);
+    });
+  }
+  async function buildWorldBaseline(p, quiet) {
+    if (!p || !hasSetup(p)) {
+      if (!quiet) toast('请先填写金手指、简介或大纲等作品设定', true);
+      return false;
+    }
+    if (!state.settings.apiKey && location.port !== '8787') {
+      if (!quiet) toast('请先在 API 设置里填写密钥', true);
+      return false;
+    }
+    if (!quiet) { setBusy(true); showLoading('正在从作品设定生成世界观基线……', true); }
+    try {
+      const out = await callLLM(SETUP_SYSTEM, setupUserText(p), { maxTokens: 3200, temperature: 0.2 });
+      const data = parseJsonObject(out);
+      if (!p.worldIndex) p.worldIndex = emptyWorldIndex();
+      const w = p.worldIndex;
+      clearSetupItems(w);
+      mergeWorldIndex(w, data, 0, 'setup', '作品设定');
+      ['characters', 'events', 'relations', 'rules', 'factions'].forEach(k => {
+        asArray(w[k]).forEach(it => { if (Number(it.sourceChapter) === 0) it.origin = 'setup'; });
+      });
+      w.baseline = { at: Date.now() };
+      w.setupSignature = setupSignatureOf(p);
+      w.baselineAt = Date.now();
+      saveState();
+      if (!quiet) { renderWorld(); toast('世界观基线已生成'); }
+      return true;
+    } catch (e) {
+      if (!quiet) toast('设定基线生成失败：' + e.message, true);
+      return false;
+    } finally {
+      if (!quiet) { setBusy(false); hideLoading(); }
+    }
+  }
+  async function ensureWorldBaseline(p, quiet) {
+    if (!p || !hasSetup(p)) return false;
+    const w = p.worldIndex || (p.worldIndex = emptyWorldIndex());
+    if (w.baseline && w.setupSignature === setupSignatureOf(p)) return false;
+    return buildWorldBaseline(p, quiet === undefined ? true : quiet);
   }
 
   async function autoExtractChapter(p, index, quiet) {
     const c = p.chapters[index];
     if (!c || !c.content.trim()) return false;
     if (!state.settings.apiKey && location.port !== '8787') return false;
+    await ensureWorldBaseline(p, true);
     try {
       const out = await callLLM(WORLD_SYSTEM, [
         '【本章章号】第' + (index + 1) + '章',
@@ -861,6 +971,11 @@
     refreshWorld('book');
   }
 
+  function worldChapLabel(v, item) {
+    if (item && (item.origin === 'setup' || Number(item.sourceChapter) === 0)) return '设定基线';
+    const n = Number(v);
+    return n > 0 ? '第 ' + n + ' 章' : '未标注';
+  }
   function worldItemHtml(kind, item, body) {
     const no = item.chapter || item.firstChapter || item.fromChapter || '';
     return '<div class="world-item"><div>' + body + '</div>' +
@@ -872,40 +987,100 @@
 
   function renderWorldGraph(w) {
     const chars = asArray(w.characters).slice();
-    const degree = {};
-    asArray(w.relations).forEach(r => {
-      degree[r.a] = (degree[r.a] || 0) + 1;
-      degree[r.b] = (degree[r.b] || 0) + 1;
+    const relsRaw = asArray(w.relations).slice();
+    const names = {};
+    chars.forEach(c => {
+      const n = normText(c.name);
+      if (n) {
+        names[n] = n;
+        asArray(c.alias).forEach(a => { const s = cleanName(a); if (s) names[s] = n; });
+      }
     });
-    chars.sort((a, b) => (degree[b.name] || 0) - (degree[a.name] || 0));
-    const nodes = chars.slice(0, 14);
-    if (!nodes.length) {
-      $('worldGraph').innerHTML = '<div class="world-empty">还没有人物卡。生成章节后会自动出现在这里。</div>';
+    const canon = v => names[normText(v)] || names[cleanName(v)] || normText(v);
+    relsRaw.forEach(r => { r._a = canon(r.a); r._b = canon(r.b); });
+    const degree = {};
+    relsRaw.forEach(r => {
+      if (!r._a || !r._b) return;
+      degree[r._a] = (degree[r._a] || 0) + 1;
+      degree[r._b] = (degree[r._b] || 0) + 1;
+    });
+    const sorted = chars.slice().sort((a, b) =>
+      (degree[normText(b.name)] || 0) - (degree[normText(a.name)] || 0));
+    const nodes = sorted.slice(0, 16);
+    relsRaw.forEach(r => {
+      ['_a', '_b'].forEach(k => {
+        const n = r[k];
+        if (n && !nodes.some(x => normText(x.name) === n)) {
+          nodes.push({ name: n, role: '关系提及', firstChapter: r.fromChapter, virtual: true });
+        }
+      });
+    });
+    const shown = nodes.slice(0, 20);
+    if (!shown.length) {
+      $('worldGraph').innerHTML = '<div class="world-empty">还没有人物与关系。先在「作品设定」填写金手指 / 简介 / 大纲，点「从设定生成基线」，再生成章节即可自动抽取。</div>';
       return;
     }
-    const rels = asArray(w.relations).filter(r =>
-      nodes.some(n => n.name === r.a) && nodes.some(n => n.name === r.b));
-    const cx = 340, cy = 185, R = 130;
+    const rels = relsRaw.filter(r => r._a && r._b && r._a !== r._b &&
+      shown.some(n => normText(n.name) === r._a) && shown.some(n => normText(n.name) === r._b)).slice(0, 40);
+    const cx = 340, cy = 188, R = Math.max(70, Math.min(135, 45 + shown.length * 6));
     const pos = {};
-    nodes.forEach((n, i) => {
-      const a = (i / nodes.length) * Math.PI * 2 - Math.PI / 2;
-      pos[n.name] = { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) };
+    shown.forEach((n, i) => {
+      const a = (i / shown.length) * Math.PI * 2 - Math.PI / 2;
+      pos[normText(n.name)] = { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) };
     });
     let svg = '<svg viewBox="0 0 680 380" xmlns="http://www.w3.org/2000/svg">';
-    rels.forEach(r => {
-      const p1 = pos[r.a], p2 = pos[r.b];
+    svg += '<defs><marker id="worldArrow" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="7" refY="3" orient="auto">' +
+      '<path d="M0,0 L0,6 L8,3 z" fill="#8a6a52"></path></marker></defs>';
+    const edgeData = [];
+    rels.forEach((r, ri) => {
+      const p1 = pos[r._a], p2 = pos[r._b];
       if (!p1 || !p2) return;
-      svg += '<line class="edge" x1="' + p1.x.toFixed(1) + '" y1="' + p1.y.toFixed(1) +
-        '" x2="' + p2.x.toFixed(1) + '" y2="' + p2.y.toFixed(1) + '"><title>' +
-        esc(r.a + ' — ' + r.type + ' — ' + r.b + (r.note ? '：' + r.note : '')) + '</title></line>';
+      const dx = p2.x - p1.x, dy = p2.y - p1.y, len = Math.sqrt(dx * dx + dy * dy) || 1;
+      const ux = dx / len, uy = dy / len;
+      const x1 = p1.x + ux * 25, y1 = p1.y + uy * 25;
+      const x2 = p2.x - ux * 27, y2 = p2.y - uy * 27;
+      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      const bend = (ri % 2 ? 1 : -1) * (16 + Math.floor(ri / 2) * 14);
+      const qx = mx - uy * bend, qy = my + ux * bend;
+      const lx = 0.25 * x1 + 0.5 * qx + 0.25 * x2;
+      const ly = 0.25 * y1 + 0.5 * qy + 0.25 * y2;
+      const label = String(r.type || '关联').slice(0, 8);
+      edgeData.push({
+        d: 'M' + x1.toFixed(1) + ',' + y1.toFixed(1) + ' Q' + qx.toFixed(1) + ',' + qy.toFixed(1) +
+          ' ' + x2.toFixed(1) + ',' + y2.toFixed(1),
+        title: esc(r._a + ' — ' + label + ' — ' + r._b + (r.note ? '：' + r.note : '')),
+        lx: lx, ly: ly, w: label.length * 12 + 12, label: label
+      });
     });
-    nodes.forEach(n => {
-      const q = pos[n.name];
-      svg += '<g class="node" data-jump="' + esc(n.firstChapter || '') + '">' +
-        '<circle cx="' + q.x.toFixed(1) + '" cy="' + q.y.toFixed(1) + '" r="21"></circle>' +
-        '<text x="' + q.x.toFixed(1) + '" y="' + q.y.toFixed(1) + '">' + esc(n.name.slice(0, 6)) + '</text>' +
-        '<title>' + esc(n.name + '（首见第' + (n.firstChapter || '?') + '章）') + '</title></g>';
+    const placed = [];
+    edgeData.forEach(e => {
+      let y = e.ly, guard = 0, dir = 1;
+      while (guard++ < 24 && placed.some(p =>
+        Math.abs(e.lx - p.lx) < (e.w + p.w) / 2 + 8 && Math.abs(y - p.y) < 23)) {
+        y += dir * 23;
+        if (y > 340) { dir = -1; y = e.ly - 23; }
+      }
+      e.yFinal = y;
+      placed.push({ lx: e.lx, y: y, w: e.w });
     });
+    edgeData.forEach(e => {
+      svg += '<path class="edge" d="' + e.d + '" marker-end="url(#worldArrow)"><title>' + e.title + '</title></path>';
+      svg += '<g class="edge-label"><rect x="' + (e.lx - e.w / 2).toFixed(1) + '" y="' + (e.yFinal - 10).toFixed(1) +
+        '" width="' + e.w + '" height="19" rx="9"></rect><text x="' + e.lx.toFixed(1) + '" y="' + (e.yFinal + 4).toFixed(1) +
+        '">' + esc(e.label) + '</text></g>';
+    });
+    shown.forEach(n => {
+      const name = normText(n.name), q = pos[name];
+      if (!q) return;
+      const r = 19 + Math.min(9, (degree[name] || 0) * 2);
+      svg += '<g class="node' + (n.virtual ? ' virtual' : '') + '" data-jump="' + esc(n.firstChapter || '') + '">' +
+        '<circle cx="' + q.x.toFixed(1) + '" cy="' + q.y.toFixed(1) + '" r="' + r + '"></circle>' +
+        '<text x="' + q.x.toFixed(1) + '" y="' + (q.y - 3).toFixed(1) + '">' + esc(name.slice(0, 6)) + '</text>' +
+        (n.role ? '<text class="role" x="' + q.x.toFixed(1) + '" y="' + (q.y + 11).toFixed(1) + '">' + esc(String(n.role).slice(0, 5)) + '</text>' : '') +
+        '<title>' + esc(name + (n.role ? '（' + n.role + '）' : '') + '，关系 ' + (degree[name] || 0) + ' 条' +
+          (n.firstChapter ? '，首见第 ' + n.firstChapter + ' 章' : '')) + '</title></g>';
+    });
+    svg += '<text class="graph-hint" x="340" y="371">连线标注关系类型，箭头指向关系对象；点人物可跳回首见章节</text>';
     svg += '</svg>';
     $('worldGraph').innerHTML = svg;
   }
@@ -919,6 +1094,7 @@
       '已索引 ' + asArray(w.chapters).length + '/' + p.chapters.length + ' 章 · 人物 ' + asArray(w.characters).length +
       ' · 事件 ' + asArray(w.events).length + ' · 关系 ' + asArray(w.relations).length +
       ' · 规则 ' + asArray(w.rules).length + ' · 势力 ' + asArray(w.factions).length +
+      ' · 设定基线：' + (w.baseline ? '已生成' : (hasSetup(p) ? '未生成' : '无设定')) +
       ' · 存储：' + mode + (w.updatedAt ? ' · 最近更新 ' + new Date(w.updatedAt).toLocaleString('zh-CN') : '');
 
     const put = (id, items, fn, empty) => {
@@ -928,26 +1104,26 @@
       '<b>' + esc(c.name) + '</b>' + (c.role ? ' · ' + esc(c.role) : '') +
       (asArray(c.alias).length ? '<div class="meta">别名：' + esc(c.alias.join('、')) + '</div>' : '') +
       (asArray(c.traits).length ? '<div>特征：' + esc(c.traits.join('、')) + '</div>' : '') +
-      '<div class="meta">首见第 ' + esc(c.firstChapter || '?') + ' 章</div>'), '还没有人物卡。');
+      '<div class="meta">首见 ' + worldChapLabel(c.firstChapter, c) + '</div>'), '还没有人物卡。');
 
     put('worldTimeline', asArray(w.events).slice().sort((a, b) => (a.chapter || 0) - (b.chapter || 0)), e => worldItemHtml('events', e,
-      '<b>第 ' + esc(e.chapter || '?') + ' 章</b> · ' + esc(e.event) +
+      '<b>' + worldChapLabel(e.chapter, e) + '</b> · ' + esc(e.event) +
       (e.time ? '<div class="meta">时间：' + esc(e.time) + '</div>' : '') +
       (e.location ? '<div class="meta">地点：' + esc(e.location) + '</div>' : '')), '还没有事件时间线。');
 
     put('worldRelations', asArray(w.relations), r => worldItemHtml('relations', r,
       '<b>' + esc(r.a) + '</b> — ' + esc(r.type) + ' → <b>' + esc(r.b) + '</b>' +
       (r.note ? '<div>' + esc(r.note) + '</div>' : '') +
-      '<div class="meta">起点：第 ' + esc(r.fromChapter || '?') + ' 章</div>'), '还没有人物关系。');
+      '<div class="meta">起点：' + worldChapLabel(r.fromChapter, r) + '</div>'), '还没有人物关系。');
 
     put('worldRules', asArray(w.rules), r => worldItemHtml('rules', r,
       '<b>' + esc(r.name) + '</b>' + (r.content ? '<div>' + esc(r.content) + '</div>' : '') +
       (r.cost ? '<div class="meta">代价 / 限制：' + esc(r.cost) + '</div>' : '') +
-      '<div class="meta">首见第 ' + esc(r.firstChapter || '?') + ' 章</div>'), '还没有世界规则。');
+      '<div class="meta">首见 ' + worldChapLabel(r.firstChapter, r) + '</div>'), '还没有世界规则。');
 
     put('worldFactions', asArray(w.factions), f => worldItemHtml('factions', f,
       '<b>' + esc(f.name) + '</b>' + (f.desc ? '<div>' + esc(f.desc) + '</div>' : '') +
-      '<div class="meta">首见第 ' + esc(f.firstChapter || '?') + ' 章</div>'), '还没有组织势力。');
+      '<div class="meta">首见 ' + worldChapLabel(f.firstChapter, f) + '</div>'), '还没有组织势力。');
 
     renderWorldGraph(w);
   }
@@ -977,14 +1153,14 @@
       c.name + (c.role ? '（' + c.role + '）' : '') +
       (asArray(c.alias).length ? '，别名：' + c.alias.join('、') : '') +
       (asArray(c.traits).length ? '，特征：' + c.traits.join('、') : '') +
-      '，首见第 ' + (c.firstChapter || '?') + ' 章');
+      '，首见 ' + worldChapLabel(c.firstChapter, c));
     sec('事件时间线', asArray(w.events).slice().sort((a, b) => (a.chapter || 0) - (b.chapter || 0)), e =>
-      '第 ' + e.chapter + ' 章：' + e.event + (e.time ? '（时间：' + e.time + '）' : '') + (e.location ? '（地点：' + e.location + '）' : ''));
+      worldChapLabel(e.chapter, e) + '：' + e.event + (e.time ? '（时间：' + e.time + '）' : '') + (e.location ? '（地点：' + e.location + '）' : ''));
     sec('人物关系', asArray(w.relations), r =>
-      r.a + ' — ' + r.type + ' → ' + r.b + (r.note ? '：' + r.note : '') + '（第 ' + (r.fromChapter || '?') + ' 章起）');
+      r.a + ' — ' + r.type + ' → ' + r.b + (r.note ? '：' + r.note : '') + '（' + worldChapLabel(r.fromChapter, r) + '起）');
     sec('世界规则 / 金手指', asArray(w.rules), r =>
-      r.name + (r.content ? '：' + r.content : '') + (r.cost ? '；代价/限制：' + r.cost : '') + '（第 ' + (r.firstChapter || '?') + ' 章）');
-    sec('组织势力', asArray(w.factions), f => f.name + (f.desc ? '：' + f.desc : '') + '（第 ' + (f.firstChapter || '?') + ' 章）');
+      r.name + (r.content ? '：' + r.content : '') + (r.cost ? '；代价/限制：' + r.cost : '') + '（' + worldChapLabel(r.firstChapter, r) + '）');
+    sec('组织势力', asArray(w.factions), f => f.name + (f.desc ? '：' + f.desc : '') + '（' + worldChapLabel(f.firstChapter, f) + '）');
     return L.join('\n');
   }
 
@@ -1735,6 +1911,7 @@
     });
 
     $('btnWorldTop').addEventListener('click', () => switchTab('world'));
+    $('btnWorldBaseline').addEventListener('click', () => buildWorldBaseline(project(), false));
     $('btnWorldRefresh').addEventListener('click', () => refreshWorld('chapter'));
     $('btnWorldRebuild').addEventListener('click', armWorldRebuild);
     $('btnWorldExportMd').addEventListener('click', () => {
