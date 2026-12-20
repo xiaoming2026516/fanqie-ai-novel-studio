@@ -66,6 +66,8 @@
       synopsis: '', outline: '', chapters: [], activeChapterId: null,
       reviseChat: [], reviseBackup: null,
       writerPrefs: '', reviewReport: '', humanReport: '', worldIndex: emptyWorldIndex(),
+      // 复盘闭环：伏笔回收表 + 版本快照（版本号 1.0 起，每次 +0.1）
+      foreshadows: [], versionSnapshots: [], docVersion: 1.0, loopReport: '',
       createdAt: Date.now(), updatedAt: Date.now()
     };
   }
@@ -89,6 +91,10 @@
       if (typeof p.worldIndex.setupSignature !== 'string') p.worldIndex.setupSignature = '';
       if (typeof p.worldIndex.baselineAt !== 'number') p.worldIndex.baselineAt = 0;
       if (!p.worldIndex.graphPos || typeof p.worldIndex.graphPos !== 'object' || Array.isArray(p.worldIndex.graphPos)) p.worldIndex.graphPos = {};
+      if (!Array.isArray(p.foreshadows)) p.foreshadows = [];
+      if (!Array.isArray(p.versionSnapshots)) p.versionSnapshots = [];
+      if (typeof p.docVersion !== 'number' || !isFinite(p.docVersion)) p.docVersion = 1.0;
+      if (typeof p.loopReport !== 'string') p.loopReport = '';
     });
     return {
       settings: Object.assign({}, defaultSettings, s.settings || {}),
@@ -2057,6 +2063,7 @@
       scope: scope,
       items: targets.map(c => ({ id: c.id, title: c.title, before: countWords(c.content), content: c.content }))
     };
+    snapshotVersion(p, '全文修订前自动留档（' + instruction.slice(0, 20) + '）', true);
 
     addReviseMsg('user', instruction + '\n（范围：' + (scope === 'all' ? '全书' : scope === 'written' ? '已写正文章节' : '当前章节') + '，' + targets.length + ' 章）');
     renderRevise(); saveState();
@@ -2221,6 +2228,7 @@
       time: new Date().toLocaleString('zh-CN', { hour12: false }),
       pasted: d.pasted
     };
+    snapshotVersion(p, '人工感改写前自动留档（' + c.title + '）', true);
     c.content = after;
     c.words = countWords(after);
     saveState();
@@ -2260,8 +2268,230 @@
     download('人工感改写对照-' + new Date(d.at).toISOString().slice(0, 10) + '.txt', text);
   }
 
+  /* ---------- ⑦ 复盘迭代：三查 + 伏笔回收表 + 版本快照 ---------- */
+  const LOOP_MAX_SNAPSHOTS = 40;
+
+  function bumpVersion(v) { return Math.round((Number(v) || 1) * 10 + 1) / 10; }
+
+  function snapshotVersion(p, note, silent) {
+    const snap = {
+      id: uid(), ver: p.docVersion, at: Date.now(),
+      time: new Date().toLocaleString('zh-CN', { hour12: false }),
+      note: note || '手动存版',
+      written: p.chapters.filter(c => c.content && c.content.trim()).length,
+      chapters: p.chapters.map(c => ({
+        id: c.id, title: c.title, content: c.content || '', words: c.words || countWords(c.content), hook: c.hook || ''
+      })),
+      foreshadows: JSON.parse(JSON.stringify(p.foreshadows || [])),
+      outline: p.outline || '', synopsis: p.synopsis || ''
+    };
+    p.versionSnapshots = p.versionSnapshots || [];
+    p.versionSnapshots.push(snap);
+    if (p.versionSnapshots.length > LOOP_MAX_SNAPSHOTS) p.versionSnapshots.splice(0, p.versionSnapshots.length - LOOP_MAX_SNAPSHOTS);
+    p.docVersion = bumpVersion(p.docVersion);
+    if (!silent) { saveState(); renderReview(); toast('已存 V' + snap.ver.toFixed(1) + ' 版'); }
+    return snap;
+  }
+
+  function restoreVersion(idx) {
+    const p = project();
+    const snap = (p.versionSnapshots || [])[idx];
+    if (!snap) { toast('版本不存在', true); return; }
+    if (!confirm('退回 V' + Number(snap.ver).toFixed(1) + '（' + snap.time + '）？\n当前内容会先自动存成一版，可再退回来。')) return;
+    snapshotVersion(p, '退回前自动留档', true);
+    p.chapters = snap.chapters.map(c => Object.assign({}, c));
+    p.foreshadows = JSON.parse(JSON.stringify(snap.foreshadows || []));
+    p.outline = snap.outline || ''; p.synopsis = snap.synopsis || '';
+    p.docVersion = bumpVersion(p.docVersion);
+    saveState();
+    renderAll(); renderReview();
+    toast('已退回 V' + Number(snap.ver).toFixed(1));
+  }
+
+  function deleteVersion(idx) {
+    const p = project();
+    if (!p.versionSnapshots[idx]) return;
+    if (!confirm('删除这条版本记录？删除后无法退回该版本。')) return;
+    p.versionSnapshots.splice(idx, 1);
+    saveState(); renderReview(); toast('版本记录已删除');
+  }
+
+  function addForeshadow() {
+    const p = project();
+    const name = $('f-foreName').value.trim();
+    if (!name) { toast('请填写伏笔内容', true); $('f-foreName').focus(); return; }
+    const plantCh = Math.max(1, Number($('f-forePlant').value) || (p.chapters.length || 1));
+    const planPay = Math.max(0, Number($('f-forePay').value) || 0);
+    p.foreshadows.push({
+      id: uid(), name: name, plantCh: plantCh, planPayCh: planPay,
+      status: 'open', payCh: 0, note: '', at: Date.now()
+    });
+    $('f-foreName').value = ''; $('f-forePay').value = '';
+    saveState(); renderForeshadows(); renderReview(); toast('伏笔已加入回收表');
+  }
+
+  function updateForeshadow(id, field, value) {
+    const p = project();
+    const f = (p.foreshadows || []).find(x => x.id === id);
+    if (!f) return;
+    f[field] = value;
+    saveState();
+    if (field === 'status') renderForeshadows();
+  }
+
+  function removeForeshadow(id) {
+    const p = project();
+    if (!confirm('从回收表删除这条伏笔？')) return;
+    p.foreshadows = (p.foreshadows || []).filter(x => x.id !== id);
+    saveState(); renderForeshadows(); renderReview(); toast('伏笔已删除');
+  }
+
+  function loopCheck(p) {
+    const written = p.chapters.filter(c => c.content && c.content.trim());
+    const total = p.chapters.length;
+    const noHook = written.filter(c => !c.hook || !c.hook.trim()).length;
+    const noConflict = p.chapters.filter(c => !c.conflict || !c.conflict.trim()).length;
+    const empty = total - written.length;
+    const due = (p.foreshadows || []).filter(f => f.status === 'open' && f.planPayCh > 0 && written.length >= f.planPayCh);
+    const done = (p.foreshadows || []).filter(f => f.status === 'done').length;
+    const mainRisk = noConflict > Math.max(2, Math.floor(total * 0.2));
+    return {
+      total: total, written: written.length, empty: empty,
+      noHook: noHook, noConflict: noConflict,
+      mainRisk: mainRisk, due: due, done: done,
+      open: (p.foreshadows || []).filter(f => f.status === 'open').length
+    };
+  }
+
+  function loopReportText(p) {
+    const r = loopCheck(p);
+    const lines = [
+      '复盘自检（本地统计，不消耗 token）',
+      '生成时间：' + new Date().toLocaleString('zh-CN', { hour12: false }),
+      '作品：' + (p.title || '未命名作品') + ' · 当前 V' + Number(p.docVersion).toFixed(1),
+      '',
+      '一、主线有没有跑偏',
+      '· 已写 ' + r.written + '/' + r.total + ' 章；缺「核心冲突」的章 ' + r.noConflict + ' 章' + (r.mainRisk ? '（偏多，建议回第③步补章纲）' : '（在正常范围）'),
+      '· 空章 ' + r.empty + ' 章' + (r.empty ? '，注意别把空章算进进度' : ''),
+      r.mainRisk ? '· 判定：建议回第③步改章纲后继续写，不要在正文上硬凑。' : '· 判定：主线规划完整度尚可。',
+      '',
+      '二、钩子还有没有效',
+      '· 已写章节里缺章末钩子 ' + r.noHook + ' 章' + (r.noHook ? '，建议补钩子或让下一章开头接住上一章结尾' : '，钩子齐备'),
+      '',
+      '三、到期的伏笔收了几条',
+      '· 伏笔共 ' + (r.open + r.done) + ' 条：已回收 ' + r.done + ' 条，待回收 ' + r.open + ' 条',
+      '· 已到期未收 ' + r.due.length + ' 条' + (r.due.length ? '：' + r.due.map(f => '[' + f.name + '](第' + f.plantCh + '章埋/计划第' + f.planPayCh + '章收)').join('、') : '，暂无逾期'),
+      '',
+      '四、下一步',
+      '1. 把「判定」里标红的问题带回第③步改章纲，不要从头重写。',
+      '2. 每章写完存一版（版本号 +0.1），改坏了退回上一版，别在旧版上叠改。',
+      '3. 到期伏笔优先在下一章回收，收完把状态改成「已回收」。'
+    ];
+    return lines.join('\n');
+  }
+
+  async function aiLoopReview() {
+    if (!assertReady()) return;
+    const p = project();
+    const written = p.chapters.filter(c => c.content && c.content.trim());
+    if (!written.length) { toast('还没有已写章节', true); return; }
+    const sample = written.slice(-6).map(c =>
+      '【第' + (p.chapters.indexOf(c) + 1) + '章 ' + (c.title || '') + '】\n章纲冲突：' + (c.conflict || '（无）') +
+      '\n章末钩子：' + (c.hook || '（无）') + '\n正文：' + String(c.content).slice(0, 900)
+    ).join('\n\n');
+    const fore = (p.foreshadows || []).map(f =>
+      '· ' + f.name + '（第' + f.plantCh + '章埋，计划第' + f.planPayCh + '章收，' + (f.status === 'done' ? '已回收' : '待回收') + '）'
+    ).join('\n') || '（暂无伏笔记录）';
+    setBusy(true); showLoading('正在复盘最近章节…');
+    try {
+      const out = await callLLM(baseSystem(p) +
+        '\n你是网文复盘编辑。只做诊断，不要改写正文。', [
+        '请基于最近章节与伏笔表，输出三块诊断，每块不超过 200 字：',
+        '## 主线跑偏',
+        '对照章纲冲突与正文，指出哪一章偏离最多、该怎么在章纲上修。',
+        '## 钩子有效性',
+        '指出哪些钩子失效、上一章结尾与下一章开头是否接得住。',
+        '## 伏笔回收',
+        '指出哪些伏笔该收、怎么在下一章自然回收。',
+        '最后一行给一句「下一步只改章纲的第几章」。',
+        '', '【伏笔表】\n' + fore, '', '【最近章节】\n' + sample
+      ].join('\n'), { maxTokens: 1800 });
+      p.loopReport = String(out || '').trim();
+      $('aiLoopReport').textContent = p.loopReport;
+      saveState(); toast('AI 复盘完成');
+    } catch (e) {
+      toast('复盘失败：' + e.message, true);
+    } finally { setBusy(false); hideLoading(); }
+  }
+
+  function renderForeshadows() {
+    const p = project();
+    const box = $('foreList');
+    if (!box) return;
+    const written = p.chapters.filter(c => c.content && c.content.trim()).length;
+    if (!p.foreshadows.length) { box.innerHTML = '<div class="muted">还没有伏笔。写完一章就把后续要回收的东西记进来。</div>'; return; }
+    box.innerHTML = p.foreshadows.map((f, i) => {
+      const due = f.status === 'open' && f.planPayCh > 0 && written >= f.planPayCh;
+      return '<div class="fore-row' + (due ? ' due' : '') + (f.status === 'done' ? ' done' : '') + '" data-id="' + f.id + '">' +
+        '<span class="fore-idx">' + (i + 1) + '</span>' +
+        '<input class="fore-name" data-id="' + f.id + '" data-field="name" value="' + esc(f.name) + '">' +
+        '<span class="fore-ch">第' + f.plantCh + '章埋</span>' +
+        '<label class="fore-mini">计划收 <input type="number" min="0" data-id="' + f.id + '" data-field="planPayCh" value="' + (f.planPayCh || 0) + '"></label>' +
+        '<label class="fore-mini">实收 <input type="number" min="0" data-id="' + f.id + '" data-field="payCh" value="' + (f.payCh || 0) + '"></label>' +
+        '<select class="fore-status" data-id="' + f.id + '" data-field="status">' +
+          '<option value="open"' + (f.status === 'open' ? ' selected' : '') + '>待回收</option>' +
+          '<option value="done"' + (f.status === 'done' ? ' selected' : '') + '>已回收</option>' +
+          '<option value="dropped"' + (f.status === 'dropped' ? ' selected' : '') + '>已放弃</option>' +
+        '</select>' +
+        (due ? '<span class="tag bad">到期未收</span>' : '') +
+        '<button type="button" class="btn ghost sm fore-del" data-id="' + f.id + '">删</button>' +
+      '</div>';
+    }).join('');
+  }
+
+  function renderVersions() {
+    const p = project();
+    const box = $('versionList');
+    if (!box) return;
+    const list = (p.versionSnapshots || []).slice().reverse();
+    if (!list.length) { box.innerHTML = '<div class="muted">还没有存版。每写完一章点「存一版」，版本号会自动 +0.1。</div>'; return; }
+    box.innerHTML = list.map((s, ri) => {
+      const idx = list.length - 1 - ri;
+      const cur = Number(s.ver).toFixed(1);
+      return '<div class="ver-row">' +
+        '<span class="ver-tag">V' + cur + '</span>' +
+        '<span class="ver-info">' + esc(s.note) + ' · ' + esc(s.time) + ' · 已写 ' + s.written + ' 章</span>' +
+        '<button type="button" class="btn ghost sm ver-restore" data-idx="' + idx + '">退回</button>' +
+        '<button type="button" class="btn ghost sm ver-del" data-idx="' + idx + '">删</button>' +
+      '</div>';
+    }).join('');
+  }
+
+  function renderReview() {
+    const p = project();
+    const r = loopCheck(p);
+    if ($('loopMeta')) $('loopMeta').textContent =
+      '当前 V' + Number(p.docVersion).toFixed(1) + ' · 已写 ' + r.written + '/' + r.total + ' 章 · 已存 ' + (p.versionSnapshots || []).length + ' 版';
+    if ($('loopCards')) {
+      $('loopCards').innerHTML =
+        '<div class="loop-card' + (r.mainRisk ? ' bad' : '') + '"><h4>① 主线跑偏</h4><p>缺核心冲突 ' + r.noConflict + ' 章 · 空章 ' + r.empty + ' 章</p><b>' + (r.mainRisk ? '建议回第③步改章纲' : '主线规划完整度尚可') + '</b></div>' +
+        '<div class="loop-card' + (r.noHook ? ' bad' : '') + '"><h4>② 钩子有效性</h4><p>已写章节缺钩子 ' + r.noHook + ' 章</p><b>' + (r.noHook ? '补钩子并让下章接住' : '钩子齐备') + '</b></div>' +
+        '<div class="loop-card' + (r.due.length ? ' bad' : '') + '"><h4>③ 伏笔到期</h4><p>到期未收 ' + r.due.length + ' 条 · 已收 ' + r.done + ' 条</p><b>' + (r.due.length ? '下章优先回收' : '暂无逾期') + '</b></div>';
+    }
+    if ($('loopLocalReport')) $('loopLocalReport').textContent = loopReportText(p);
+    if ($('aiLoopReport')) $('aiLoopReport').textContent = p.loopReport || '点「AI 深度复盘」分析最近 6 章（会消耗额度）。';
+    renderForeshadows(); renderVersions();
+  }
+
+  function exportLoopReport() {
+    const p = project();
+    const text = loopReportText(p) + '\n\n===== AI 深度复盘 =====\n' + (p.loopReport || '（未生成）');
+    download((p.title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '-复盘报告.txt', text);
+    toast('复盘报告已导出');
+  }
+
   function renderAll() {
-    renderProjects(); renderSetup(); renderOutline(); renderWrite(); renderExport(); renderRevise(); renderHumanize(); renderStudio(); renderWorld();
+    renderProjects(); renderSetup(); renderOutline(); renderWrite(); renderExport(); renderRevise(); renderHumanize(); renderStudio(); renderWorld(); renderReview();
   }
 
   /* ---------- 导出 ---------- */
@@ -2789,6 +3019,7 @@
     if (name === 'rules') renderRules();
     if (name === 'studio') renderStudio();
     if (name === 'world') renderWorld();
+    if (name === 'review') renderReview();
   }
 
   /* ---------- 事件绑定 ---------- */
@@ -3075,6 +3306,36 @@
     });
     $('btnExportInfo').addEventListener('click', () => copyText(infoCard(project()), '投稿信息卡已复制'));
     $('btnCopyPitch').addEventListener('click', () => copyText(submissionPitch(project()), '投稿文案已复制，可直接粘贴到后台或邮件'));
+
+    // ⑨ 复盘迭代
+    $('btnLoopSave').addEventListener('click', () => snapshotVersion(project(), $('f-verNote').value.trim() || '手动存版', false));
+    $('btnLoopAI').addEventListener('click', aiLoopReview);
+    $('btnLoopExport').addEventListener('click', exportLoopReport);
+    $('btnLoopCopy').addEventListener('click', () => copyText(loopReportText(project()), '复盘报告已复制'));
+    $('btnForeAdd').addEventListener('click', addForeshadow);
+    $('f-foreName').addEventListener('keydown', e => { if (e.key === 'Enter') addForeshadow(); });
+    $('foreList').addEventListener('input', e => {
+      const el = e.target.closest('[data-id][data-field]');
+      if (!el) return;
+      let v = el.value;
+      if (el.dataset.field === 'planPayCh' || el.dataset.field === 'payCh') v = Math.max(0, Number(v) || 0);
+      updateForeshadow(el.dataset.id, el.dataset.field, v);
+    });
+    $('foreList').addEventListener('change', e => {
+      const el = e.target.closest('[data-id][data-field="status"]');
+      if (!el) return;
+      updateForeshadow(el.dataset.id, 'status', el.value);
+      renderReview();
+    });
+    $('foreList').addEventListener('click', e => {
+      const btn = e.target.closest('.fore-del');
+      if (btn) removeForeshadow(btn.dataset.id);
+    });
+    $('versionList').addEventListener('click', e => {
+      const r = e.target.closest('.ver-restore'); const d = e.target.closest('.ver-del');
+      if (r) restoreVersion(Number(r.dataset.idx));
+      else if (d) deleteVersion(Number(d.dataset.idx));
+    });
     $('copySynopsis').addEventListener('click', () => copyText($('synopsisText').textContent, '简介已复制'));
     $('copyTitles').addEventListener('click', () => copyText($('titleText').textContent, '书名候选已复制'));
 
@@ -3118,6 +3379,8 @@
     loadDesk: loadDesk, DESK_KEY: DESK_KEY,
     runHumanize: runHumanize, applyHumanize: applyHumanize, undoHumanize: undoHumanize,
     replaceHumanized: replaceHumanized, renderHumanize: renderHumanize,
+    loopCheck: loopCheck, loopReportText: loopReportText, snapshotVersion: snapshotVersion,
+    restoreVersion: restoreVersion, renderReview: renderReview, addForeshadow: addForeshadow,
     setHumanizeDraft: function (source, rewritten, pasted, chapterId) {
       const c = currentChapter(project());
       state.humanizeDraft = { chapterId: chapterId || (c && c.id), source: source, rewritten: rewritten, pasted: !!pasted, at: Date.now() };

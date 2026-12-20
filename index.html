@@ -60,6 +60,7 @@
         <button class="tab" data-tab="rules">⑥ 平台规则</button>
         <button class="tab" data-tab="studio">⑦ AI 编辑室</button>
         <button class="tab" data-tab="world">⑧ 世界观 / 关系图</button>
+        <button class="tab" data-tab="review">⑨ 复盘迭代</button>
       </nav>
 
       <!-- ① 作品设定 -->
@@ -493,6 +494,64 @@
           <div class="card"><h3>关系清单</h3><div id="worldRelations" class="world-list"></div></div>
           <div class="card"><h3>世界规则 / 金手指</h3><div id="worldRules" class="world-list"></div></div>
           <div class="card"><h3>组织势力</h3><div id="worldFactions" class="world-list"></div></div>
+        </div>
+      </section>
+
+      <!-- ⑨ 复盘迭代 -->
+      <section class="panel" id="panel-review">
+        <div class="panel-head">
+          <div>
+            <h2>复盘迭代</h2>
+            <p>跑完一圈回到第③步改章纲，是循环不是直线。每写完一章存一版，改坏了退回上一版。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost" id="btnLoopCopy">复制复盘</button>
+            <button class="btn ghost" id="btnLoopExport">导出报告</button>
+            <button class="btn ghost" id="btnLoopAI">AI 深度复盘</button>
+            <button class="btn primary" id="btnLoopSave">存一版（+0.1）</button>
+          </div>
+        </div>
+
+        <div class="loop-meta" id="loopMeta"></div>
+
+        <div class="notice">
+          <strong>四份文件随章节更新：</strong>世界观设定集在⑧页导出，人物/章纲在各页，伏笔表在下方；每写完一章点「存一版」，版本号 +0.1，出问题就退回任意历史版，别在旧版上叠改。
+        </div>
+
+        <div class="loop-cards" id="loopCards"></div>
+
+        <div class="loop-grid">
+          <div class="card">
+            <h3>伏笔回收表</h3>
+            <p class="muted">写完一章就把后续要回收的东西记进来，到期未收会标红。</p>
+            <div class="fore-add">
+              <input id="f-foreName" type="text" placeholder="伏笔内容，如：西装男的车钥匙">
+              <label class="mini-field">埋于第 <input id="f-forePlant" type="number" min="1" value="1"></label>
+              <label class="mini-field">计划第 <input id="f-forePay" type="number" min="0" placeholder="？"> 章收</label>
+              <button class="btn ghost sm" id="btnForeAdd">加入</button>
+            </div>
+            <div id="foreList" class="fore-list"></div>
+          </div>
+
+          <div class="card">
+            <h3>版本快照</h3>
+            <p class="muted">每次存版会记下全部章节、伏笔表与章纲，退回前会自动再留一档。</p>
+            <div class="ver-add">
+              <input id="f-verNote" type="text" placeholder="本版备注，如：第12章写完 / 改章纲后">
+            </div>
+            <div id="versionList" class="version-list"></div>
+          </div>
+        </div>
+
+        <div class="loop-reports">
+          <div class="card">
+            <h3>本地三查报告（不消耗 token）</h3>
+            <pre id="loopLocalReport" class="info-preview"></pre>
+          </div>
+          <div class="card">
+            <h3>AI 深度复盘（最近 6 章）</h3>
+            <pre id="aiLoopReport" class="info-preview"></pre>
+          </div>
         </div>
       </section>
     </main>
