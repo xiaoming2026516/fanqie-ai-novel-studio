@@ -329,6 +329,7 @@
           <div class="detect-stats" id="detectStats"></div>
           <div class="pack-row">
             <button class="btn accent" id="btnExportDetect2">生成检测包 ZIP</button>
+            <button class="btn accent" id="btnExportDetectDocx">导出 DOCX 检测版</button>
             <button class="btn ghost" id="btnCopyDetect">复制检测版全文</button>
             <button class="btn ghost" id="btnOpenDetect">打开朱雀检测页</button>
           </div>
@@ -336,6 +337,15 @@
             <summary>查看分段清单（每段字数与对应章节）</summary>
             <pre id="detectPreview" class="info-preview"></pre>
           </details>
+          <div class="desk">
+            <div class="desk-head">
+              <strong>批量送检台</strong>
+              <span id="deskProgress" class="desk-progress"></span>
+              <button class="btn tiny ghost" id="btnDeskReset">重置进度</button>
+            </div>
+            <p class="muted">点「复制并打开」会把该段纯正文复制到剪贴板并打开朱雀官网；粘贴检测后回来点「标记完成」。朱雀免费版没有公开 API，粘贴需你手动完成；本工具不会上传任何数据。正文改动后进度自动失效。</p>
+            <div id="deskList" class="desk-list"></div>
+          </div>
           <p class="muted">朱雀单次建议不少于 350 字，每日次数有限；结果只是概率参考，不能当作原创性结论。检测包内的 00_检测说明.txt 写了完整操作步骤。</p>
         </div>
 
@@ -537,6 +547,7 @@
 <div id="loading" class="loading hidden"><div class="spinner"></div><span id="loadingText">正在生成……</span></div>
 
 <script src="zip.js"></script>
+<script src="docx.js"></script>
 <script src="db.js"></script>
 <script src="app.js"></script>
 </body>

@@ -1908,6 +1908,7 @@
     renderSubmissionRoutes();
     renderPackPreview();
     renderDetect();
+    renderDesk();
     $('infoPreview').textContent = infoCard(p);
     const total = p.chapters.reduce((n, c) => n + countWords(c.content), 0);
     const badChapters = p.chapters.filter(c => countWords(c.content) > 0 && countWords(c.content) < 1000).length;
@@ -2277,6 +2278,75 @@
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1500);
     toast('朱雀检测版已导出：' + d.chunks.length + ' 段 / ' + d.total.toLocaleString() + ' 字');
+  }
+
+  /* ---------- 批量送检台 + DOCX 检测包 ---------- */
+  const DESK_KEY = 'fanqie_zhuque_desk_v1';
+
+  function deskSignature(p, chunks) {
+    return p.id + '|' + p.chapters.length + '|' + chunks.length + '|' +
+      countWords(p.chapters[0] ? p.chapters[0].content : '') + '|' +
+      countWords(p.chapters[p.chapters.length - 1] ? p.chapters[p.chapters.length - 1].content : '');
+  }
+  function loadDesk() { try { return JSON.parse(localStorage.getItem(DESK_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function saveDesk(o) { try { localStorage.setItem(DESK_KEY, JSON.stringify(o)); } catch (e) {} }
+
+  async function exportDetectDocxPack() {
+    const p = project();
+    if (!p.chapters.length) { toast('还没有章节，无法导出检测版', true); return; }
+    if (!window.FanqieDocx || !window.FanqieDocx.makeDocx) { toast('DOCX 组件未加载，请刷新页面', true); return; }
+    if (typeof SimpleZip === 'undefined') { toast('打包组件未加载，请刷新页面', true); return; }
+    setBusy(true); showLoading('正在生成 DOCX 检测包……');
+    try {
+      const d = buildDetectFiles(p);
+      const root = d.root + '-DOCX';
+      const manual = detectManual(p, d.chunks, d.total) +
+        '\n\n【DOCX 版说明】01_逐段DOCX/ 内每段一个 .docx；02_全书纯正文.docx 为合并版。' +
+        '\n两份都可直接上传朱雀（支持 TXT/DOCX）或百度文库（支持 DOC/DOCX/PDF，粘贴上限 5000 字）。';
+      const files = [{ name: root + '/00_检测说明.txt', data: manual }];
+      for (let i = 0; i < d.chunks.length; i++) {
+        files.push({
+          name: root + '/01_逐段DOCX/第' + pad3(i + 1) + '段.docx',
+          data: await window.FanqieDocx.makeDocx(d.chunks[i].text)
+        });
+      }
+      files.push({ name: root + '/02_全书纯正文.docx', data: await window.FanqieDocx.makeDocx(d.plain) });
+      const blob = SimpleZip.makeZip(files);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = root + '.zip';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      toast('DOCX 检测包已导出：' + d.chunks.length + ' 段 / ' + d.total.toLocaleString() + ' 字');
+    } catch (e) {
+      toast('DOCX 打包失败：' + e.message, true);
+    } finally {
+      setBusy(false); hideLoading();
+    }
+  }
+
+  function renderDesk() {
+    const list = $('deskList');
+    if (!list) return;
+    const p = project();
+    if (!p.chapters.length) {
+      list.innerHTML = '<p class="muted">还没有章节，生成正文后即可逐段送检。</p>';
+      if ($('deskProgress')) $('deskProgress').textContent = '共 0 段';
+      return;
+    }
+    const chunks = detectChunks(p);
+    const done = loadDesk()[deskSignature(p, chunks)] || [];
+    if ($('deskProgress')) $('deskProgress').textContent = '已完成 ' + done.length + ' / ' + chunks.length + ' 段';
+    list.innerHTML = chunks.map((c, i) => {
+      const ok = done.indexOf(i) >= 0;
+      return '<div class="desk-item' + (ok ? ' done' : '') + '" data-i="' + i + '">' +
+        '<span class="desk-no">' + pad3(i + 1) + '</span>' +
+        '<span class="desk-meta">' + c.len.toLocaleString() + ' 字 · ' + esc(c.chapters.join('、')) + '</span>' +
+        '<button class="btn tiny" data-act="copyopen">复制并打开</button>' +
+        '<button class="btn tiny ghost" data-act="done">' + (ok ? '取消完成' : '标记完成') + '</button>' +
+        '<span class="desk-status">' + (ok ? '✓ 已完成' : '未检测') + '</span>' +
+        '</div>';
+    }).join('');
   }
 
   function pad3(n) { return String(n).padStart(3, '0'); }
@@ -2773,6 +2843,36 @@
     $('btnExportBook').addEventListener('click', exportBook);
     $('btnExportDetect').addEventListener('click', exportDetectPack);
     $('btnExportDetect2').addEventListener('click', exportDetectPack);
+    $('btnExportDetectDocx').addEventListener('click', exportDetectDocxPack);
+    $('btnDeskReset').addEventListener('click', () => {
+      const p = project();
+      if (!p.chapters.length) { toast('还没有章节', true); return; }
+      const desk = loadDesk();
+      delete desk[deskSignature(p, detectChunks(p))];
+      saveDesk(desk); renderDesk(); toast('本作品送检进度已重置');
+    });
+    $('deskList').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-act]');
+      if (!btn) return;
+      const item = btn.closest('.desk-item');
+      if (!item) return;
+      const i = Number(item.getAttribute('data-i'));
+      const p = project();
+      const chunks = detectChunks(p);
+      const c = chunks[i];
+      if (!c) return;
+      if (btn.getAttribute('data-act') === 'copyopen') {
+        copyText(c.text, '第' + pad3(i + 1) + '段已复制，正在打开朱雀检测页');
+        window.open('https://matrix.tencent.com/ai-detect/', '_blank');
+      } else {
+        const sig = deskSignature(p, chunks);
+        const desk = loadDesk();
+        const done = Array.isArray(desk[sig]) ? desk[sig] : [];
+        const at = done.indexOf(i);
+        if (at >= 0) done.splice(at, 1); else done.push(i);
+        desk[sig] = done; saveDesk(desk); renderDesk();
+      }
+    });
     $('btnCopyDetect').addEventListener('click', () => {
       const p = project();
       if (!p.chapters.length) { toast('还没有章节，无法复制', true); return; }
@@ -2864,7 +2964,9 @@
     infoCard: infoCard, SHORT_WORD_MIN: SHORT_WORD_MIN, SHORT_ULTRA_MAX: SHORT_ULTRA_MAX,
     SHORT_WORD_MAX: SHORT_WORD_MAX, SHORT_SINGLE_MAX: SHORT_SINGLE_MAX,
     detectPlainText: detectPlainText, detectChunks: detectChunks, buildDetectFiles: buildDetectFiles,
-    exportDetectPack: exportDetectPack, DETECT_MAX: DETECT_MAX, DETECT_MIN: DETECT_MIN
+    exportDetectPack: exportDetectPack, DETECT_MAX: DETECT_MAX, DETECT_MIN: DETECT_MIN,
+    exportDetectDocxPack: exportDetectDocxPack, deskSignature: deskSignature,
+    loadDesk: loadDesk, DESK_KEY: DESK_KEY
   };
 
   bind();
