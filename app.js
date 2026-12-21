@@ -57,6 +57,14 @@
     };
   }
 
+  // 拆书重组：对标文只留在内存，不写入工程 JSON；结果与重组章纲随工程导出
+  function emptyDeckBook() {
+    return {
+      sourceName: '', chars: 0, kind: '爆款爽文', focus: '',
+      rhythm: '', skeleton: '', turns: '', report: '', plan: '', at: 0
+    };
+  }
+
   function newProject() {
     return {
       id: uid(),
@@ -66,6 +74,7 @@
       synopsis: '', outline: '', chapters: [], activeChapterId: null,
       reviseChat: [], reviseBackup: null,
       writerPrefs: '', reviewReport: '', humanReport: '', reviewMemory: emptyReviewMemory(), worldIndex: emptyWorldIndex(),
+      deckBook: emptyDeckBook(),
       // 复盘闭环：伏笔回收表 + 版本快照（版本号 1.0 起，每次 +0.1）
       foreshadows: [], versionSnapshots: [], docVersion: 1.0, loopReport: '',
       createdAt: Date.now(), updatedAt: Date.now()
@@ -99,6 +108,13 @@
       if (!Array.isArray(p.versionSnapshots)) p.versionSnapshots = [];
       if (typeof p.docVersion !== 'number' || !isFinite(p.docVersion)) p.docVersion = 1.0;
       if (typeof p.loopReport !== 'string') p.loopReport = '';
+      if (!p.deckBook || typeof p.deckBook !== 'object' || Array.isArray(p.deckBook)) p.deckBook = emptyDeckBook();
+      const dk = p.deckBook;
+      ['sourceName', 'kind', 'focus', 'rhythm', 'skeleton', 'turns', 'report', 'plan'].forEach(k => {
+        if (typeof dk[k] !== 'string') dk[k] = '';
+      });
+      if (typeof dk.chars !== 'number' || !isFinite(dk.chars)) dk.chars = 0;
+      if (typeof dk.at !== 'number' || !isFinite(dk.at)) dk.at = 0;
     });
     return {
       settings: Object.assign({}, defaultSettings, s.settings || {}),
@@ -2828,8 +2844,261 @@
     toast('复盘报告已导出');
   }
 
+  /* ---------- ⑩ 拆书重组：上传对标文 → 提取节奏/骨架/转折 → 重组章纲 ---------- */
+  let deckRawText = ''; // 对标原文只留内存，不写入工程 JSON、不上传
+
+  const DECK_KIND_FOCUS = {
+    '爆款爽文': '重点看：困境与金手指出现的位置、爽点密度、打脸与目标兑现的节奏、章末钩子类型。',
+    '悬疑灵异': '重点看：悬念如何逐层加压、线索投放的间隔、反转的触发与前置铺垫、真相揭示的时机。',
+    '慢热成长': '重点看：人物弧光的阶段变化、积累与爆发的配比、关系推进与情绪落点。',
+    '短故事': '重点看：单篇的开端—对抗—反转—结局四段如何在有限字数内完成、反转出现在哪里。'
+  };
+
+  const DECK_BATCH_SYSTEM = [
+    '你是网文拆书分析师。任务是拆出对标作品的结构与节奏，供另一本原创作品借鉴。',
+    '只做结构分析，不复述情节细节、不抄原文句子、不评价好坏。',
+    '严格按下面三段输出，每段以独立标记行开头，标记行上下不要加其他文字：',
+    '【节奏】',
+    '用 5—8 条列出本批文本的节奏：事件大致出现在全书的第几章/第几段、多少字内出困境与转机、爽点与钩子间隔、哪里加速哪里放缓。',
+    '【骨架】',
+    '用 5—8 条列出本批文本的功能块：铺垫 / 加压 / 反转 / 结算 / 过渡 / 钩子，每块由谁推动、承担什么作用。',
+    '【转折】',
+    '用 3—6 条列出关键转折：触发条件 → 发生了什么变化 → 带来什么后果。只写结构性描述。',
+    '不要输出任何解释性开头或结尾。'
+  ].join('\n');
+
+  const DECK_FINAL_SYSTEM = [
+    '你是网文拆书分析师。把多批拆书笔记合并成一份完整的拆书报告。',
+    '严格按下面四段输出，每段以独立标记行开头：',
+    '【节奏曲线】',
+    '按开篇 / 前期 / 中期 / 后期 / 结尾分段，说明每段的信息投放间隔、爽点密度与钩子节奏。',
+    '【故事骨架】',
+    '用 8—12 条列出全书的功能块序列，标出每个块大致出现在全书的什么位置（用百分比或第几章）。',
+    '【关键转折】',
+    '用 6—10 条列出全书关键转折：触发 → 变化 → 后果，按发生顺序排列。',
+    '【可借鉴做法】',
+    '用 5—8 条写成可直接执行的指令句，例如「前三章每章末尾留一个未兑现的承诺」。只写结构做法，不要照搬情节、人物与句子。',
+    '不要输出任何解释性开头或结尾。'
+  ].join('\n');
+
+  const DECK_PLAN_SYSTEM = [
+    '你是网文章纲规划师。基于拆书报告的结构做法与作者自己的作品设定，生成一份新的分章规划。',
+    '硬性要求：只借鉴拆书报告里的节奏位置、功能块与转折方式；不得照搬对标文的情节、人物、设定和句子。',
+    '必须贴合下面的作品设定，尤其是金手指的限制与代价、主角人设与反派冲突。',
+    '只输出一个 JSON 数组，不要代码块标记，不要任何解释文字。每个对象格式：',
+    '{"title":"第N章 章节名","words":2500,"conflict":"本章核心冲突（30字内）","payoff":"本章爽点","hook":"章末钩子"}',
+    '标题编号从「第1章」严格连续递增，不得跳号；每 3 章一个小高潮；最后一章完整收束。'
+  ].join('\n');
+
+  function deckSection(text, tag) {
+    const re = new RegExp('【' + tag + '】([\\s\\S]*?)(?=【[^】]{2,8}】|$)');
+    const m = String(text || '').match(re);
+    return m ? m[1].trim() : '';
+  }
+
+  function splitDeckBatches(text, maxChars) {
+    const raw = String(text || '').replace(/\r\n/g, '\n').trim();
+    if (!raw) return [];
+    const out = [];
+    let buf = '';
+    raw.split('\n').forEach(line => {
+      if (buf && (buf.length + line.length + 1) > maxChars) { out.push(buf.trim()); buf = ''; }
+      buf += (buf ? '\n' : '') + line;
+    });
+    if (buf.trim()) out.push(buf.trim());
+    return out.filter(Boolean);
+  }
+
+  function updateDeckMeta(p) {
+    const meta = $('deckMeta');
+    const info = $('deckFileInfo');
+    const batch = $('deckBatchInfo');
+    const pasted = ($('deckPaste') && $('deckPaste').value || '').trim();
+    const src = (pasted || deckRawText).trim();
+    const chars = src.length;
+    if (!src) {
+      meta.innerHTML = '尚未载入对标正文。';
+      batch.innerHTML = '';
+      return;
+    }
+    const capped = Math.min(chars, 160000);
+    const batches = splitDeckBatches(src.slice(0, capped), 12000);
+    meta.innerHTML = '对标正文 <b>' + chars.toLocaleString() + '</b> 字' + (chars > 160000 ? '（超长，只拆前 16 万字）' : '') + '；来源：' + (pasted ? '粘贴文本' : esc(p.deckBook.sourceName || '对标文本'));
+    batch.innerHTML = '预计分 <b>' + batches.length + '</b> 批精读' + (batches.length > 12 ? '（建议先截取 3—5 章试跑）' : '');
+  }
+
+  function renderDeck(p) {
+    if (!$('deckRhythm')) return;
+    const d = p.deckBook;
+    $('deckRhythm').textContent = d.rhythm || '';
+    $('deckSkeleton').textContent = d.skeleton || '';
+    $('deckTurns').textContent = d.turns || '';
+    $('deckPlanText').textContent = d.plan || '';
+    if ($('f-deckKind')) $('f-deckKind').value = d.kind || '爆款爽文';
+    if ($('f-deckFocus')) $('f-deckFocus').value = d.focus || '';
+    updateDeckMeta(p);
+  }
+
+  async function runDeckAnalyze() {
+    if (!assertReady()) return;
+    const p = project();
+    const pasted = ($('deckPaste') && $('deckPaste').value || '').trim();
+    const src = (pasted || deckRawText).trim();
+    if (!src) { toast('请先上传或粘贴对标正文', true); return; }
+    if (src.length < 3000) { toast('对标正文太短（建议至少 3000 字），拆不出可靠结构', true); return; }
+
+    const capped = src.slice(0, 160000);
+    const batches = splitDeckBatches(capped, 12000);
+    if (!batches.length) { toast('正文切分失败', true); return; }
+
+    p.deckBook.sourceName = pasted ? '粘贴文本' : (p.deckBook.sourceName || '对标文本');
+    p.deckBook.chars = src.length;
+    p.deckBook.kind = $('f-deckKind').value;
+    p.deckBook.focus = $('f-deckFocus').value.trim();
+
+    const kindFocus = DECK_KIND_FOCUS[p.deckBook.kind] || '';
+    const focusLine = p.deckBook.focus ? '\n用户特别关注：' + p.deckBook.focus : '';
+    const notes = [];
+
+    setBusy(true);
+    try {
+      for (let i = 0; i < batches.length; i++) {
+        showLoading('拆书：第 ' + (i + 1) + ' / ' + batches.length + ' 批……', true);
+        const out = await callLLM(DECK_BATCH_SYSTEM + '\n本次对标类型：' + p.deckBook.kind + '。' + kindFocus + focusLine,
+          '下面是对标作品的第 ' + (i + 1) + '—' + Math.min(i + 1, batches.length) + ' 批正文（共 ' + batches.length + ' 批），请按三段格式拆出结构：\n\n' + batches[i],
+          { maxTokens: 2400, temperature: 0.2 });
+        notes.push('===== 第 ' + (i + 1) + ' 批 =====\n' + out.trim());
+      }
+
+      showLoading('正在汇总拆书报告……', true);
+      const finalOut = await callLLM(DECK_FINAL_SYSTEM + '\n对标类型：' + p.deckBook.kind + '。' + kindFocus + focusLine,
+        '下面是分批拆书笔记，请合并成一份完整报告：\n\n' + notes.join('\n\n'),
+        { maxTokens: 5000, temperature: 0.2 });
+
+      p.deckBook.rhythm = deckSection(finalOut, '节奏曲线');
+      p.deckBook.skeleton = deckSection(finalOut, '故事骨架');
+      p.deckBook.turns = deckSection(finalOut, '关键转折');
+      const borrow = deckSection(finalOut, '可借鉴做法');
+      p.deckBook.report = [
+        '拆书报告 · ' + p.deckBook.kind,
+        '来源：' + p.deckBook.sourceName + '（' + p.deckBook.chars.toLocaleString() + ' 字）',
+        '生成时间：' + new Date().toLocaleString('zh-CN', { hour12: false }),
+        p.deckBook.focus ? '关注点：' + p.deckBook.focus : '',
+        '',
+        '【节奏曲线】\n' + p.deckBook.rhythm,
+        '',
+        '【故事骨架】\n' + p.deckBook.skeleton,
+        '',
+        '【关键转折】\n' + p.deckBook.turns,
+        '',
+        '【可借鉴做法】\n' + borrow,
+        '',
+        '提示：本报告只提取结构做法，用于重组原创故事；切勿照搬对标文的情节与句子。'
+      ].filter(x => x !== '').join('\n');
+      p.deckBook.at = Date.now();
+      p.deckBook.plan = '';
+      saveState();
+      renderDeck(p);
+      toast('拆书完成，已提取节奏 / 骨架 / 转折');
+    } catch (e) {
+      toast('拆书失败：' + (e && e.message ? e.message : String(e)), true);
+    } finally { setBusy(false); hideLoading(); }
+  }
+
+  async function runDeckPlan() {
+    if (!assertReady()) return;
+    const p = project();
+    const d = p.deckBook;
+    if (!d.skeleton && !d.rhythm) { toast('请先完成拆书', true); return; }
+    const n = Math.max(3, Math.min(1000, Number(p.planChapters) || 30));
+    const per = Math.max(1000, Math.min(6000, Math.round((Number(p.targetWords) || n * 2500) / n / 100) * 100));
+
+    setBusy(true);
+    try {
+      showLoading('正在按拆出的骨架重组 ' + n + ' 章……', true);
+      const user = [
+        '【我的作品设定】',
+        '频道：' + p.channel + '；分类：' + p.genre,
+        '书名：' + (p.title || '（待定）'),
+        '一句话卖点：' + (p.hook || '（未定）'),
+        '核心设定/金手指：' + (p.gold || '（未定）'),
+        '主角人设：' + (p.hero || '（未定）'),
+        '反派与冲突：' + (p.villain || '（未定）'),
+        '文风：' + p.style + '；视角：' + p.pov,
+        p.taboos ? '禁忌：' + p.taboos : '',
+        '',
+        '【拆书报告（只学结构，不抄情节）】',
+        '节奏曲线：\n' + d.rhythm,
+        '故事骨架：\n' + d.skeleton,
+        '关键转折：\n' + d.turns,
+        '',
+        '请生成第 1 章到第 ' + n + ' 章的分章规划，每章约 ' + per + ' 字。只输出 JSON 数组。'
+      ].filter(Boolean).join('\n');
+
+      const out = await callLLM(DECK_PLAN_SYSTEM, user, { maxTokens: 9000 });
+      const arr = parseJsonArray(out);
+      const lines = [];
+      arr.slice(0, n).forEach((c, i) => {
+        const no = i + 1;
+        lines.push([
+          '第' + no + '章 ' + String(c.title || '').replace(/^第\s*\d+\s*章\s*/, '').trim(),
+          '  核心冲突：' + String(c.conflict || ''),
+          '  爽点：' + String(c.payoff || ''),
+          '  章末钩子：' + String(c.hook || ''),
+          '  字数：' + (Number(c.words) || per),
+          ''
+        ].join('\n'));
+      });
+      d.plan = [
+        '重组章纲 · 依据《' + (p.title || '未命名作品') + '》设定与拆书骨架',
+        '生成时间：' + new Date().toLocaleString('zh-CN', { hour12: false }),
+        '说明：只借鉴结构做法，情节与人物均来自本作品设定。',
+        '',
+        lines.join('\n')
+      ].join('\n');
+      d.planJson = JSON.stringify(arr.slice(0, n).map((c, i) => ({
+        title: '第' + (i + 1) + '章 ' + String(c.title || '').replace(/^第\s*\d+\s*章\s*/, '').trim(),
+        words: Math.max(1000, Number(c.words) || per),
+        conflict: String(c.conflict || ''), payoff: String(c.payoff || ''), hook: String(c.hook || '')
+      })));
+      saveState();
+      renderDeck(p);
+      toast('已生成 ' + Math.min(arr.length, n) + ' 章重组章纲');
+    } catch (e) {
+      toast('重组失败：' + (e && e.message ? e.message : String(e)), true);
+    } finally { setBusy(false); hideLoading(); }
+  }
+
+  function applyDeckPlan() {
+    const p = project();
+    if (!p.deckBook.planJson) { toast('请先生成重组章纲', true); return; }
+    let arr;
+    try { arr = JSON.parse(p.deckBook.planJson); } catch (e) { toast('章纲数据损坏，请重新生成', true); return; }
+    if (!Array.isArray(arr) || !arr.length) { toast('章纲为空', true); return; }
+    const written = p.chapters.filter(c => c.content && c.content.trim()).length;
+    const msg = '将用拆书重组章纲覆盖第②页的 ' + p.chapters.length + ' 章规划'
+      + (written ? '（其中 ' + written + ' 章已有正文，正文不会被删除，但会与新章纲错位）' : '')
+      + '。\n写入前会自动存一版快照，可在第⑨页退回。确定继续？';
+    if (!confirm(msg)) return;
+    snapshotVersion(p, '拆书重组章纲写入前自动留档', true);
+    p.chapters = arr.map(c => ({
+      id: uid(), title: c.title || '新章节', words: Number(c.words) || 2500,
+      conflict: c.conflict || '', payoff: c.payoff || '', hook: c.hook || '', content: ''
+    }));
+    p.activeChapterId = p.chapters[0] ? p.chapters[0].id : null;
+    p.docVersion = bumpVersion(p.docVersion);
+    saveState();
+    renderAll(); renderReview();
+    toast('已写入 ' + p.chapters.length + ' 章重组章纲（正文未改动，可在第⑨页退回）');
+  }
+
+  function deckReportText(p) {
+    const d = p.deckBook;
+    return [d.report || '（尚未拆书）', '', '===== 重组章纲 =====', '', d.plan || '（尚未生成）'].join('\n');
+  }
+
   function renderAll() {
-    renderProjects(); renderSetup(); renderOutline(); renderWrite(); renderExport(); renderRevise(); renderHumanize(); renderStudio(); renderWorld(); renderReview();
+    renderProjects(); renderSetup(); renderOutline(); renderWrite(); renderExport(); renderRevise(); renderHumanize(); renderStudio(); renderWorld(); renderReview(); renderDeck(project());
   }
 
   /* ---------- 导出 ---------- */
@@ -3358,6 +3627,7 @@
     if (name === 'studio') renderStudio();
     if (name === 'world') renderWorld();
     if (name === 'review') renderReview();
+    if (name === 'deck') renderDeck(project());
   }
 
   /* ---------- 事件绑定 ---------- */
@@ -3675,6 +3945,48 @@
     $('btnLoopAI').addEventListener('click', aiLoopReview);
     $('btnLoopExport').addEventListener('click', exportLoopReport);
     $('btnLoopCopy').addEventListener('click', () => copyText(loopReportText(project()), '复盘报告已复制'));
+
+    // ⑩ 拆书重组
+    $('btnDeckPick').addEventListener('click', () => $('deckFile').click());
+    $('deckFile').addEventListener('change', e => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (file.size > 8 * 1024 * 1024) { toast('TXT 文件超过 8MB，请先截取需要拆的部分', true); e.target.value = ''; return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        deckRawText = String(reader.result || '');
+        const p = project();
+        p.deckBook.sourceName = file.name;
+        p.deckBook.chars = deckRawText.length;
+        saveState();
+        updateDeckMeta(p);
+        toast('已载入《' + file.name + '》，可点「AI 拆书」');
+      };
+      reader.onerror = () => toast('文件读取失败', true);
+      reader.readAsText(file, 'utf-8');
+    });
+    $('deckPaste').addEventListener('input', () => updateDeckMeta(project()));
+    $('f-deckKind').addEventListener('change', e => { project().deckBook.kind = e.target.value; saveState(); });
+    $('btnDeckAnalyze').addEventListener('click', runDeckAnalyze);
+    $('btnDeckPlan').addEventListener('click', runDeckPlan);
+    $('btnDeckPlanApply').addEventListener('click', applyDeckPlan);
+    $('btnDeckPlanCopy').addEventListener('click', () => copyText(project().deckBook.plan || '（尚未生成重组章纲）', '重组章纲已复制'));
+    $('btnDeckCopy').addEventListener('click', () => copyText(deckReportText(project()), '拆书报告已复制'));
+    $('btnDeckExport').addEventListener('click', () => {
+      const p = project();
+      download((p.title || '未命名作品').replace(/[\\/:*?"<>|]/g, '') + '-拆书报告.txt', deckReportText(p));
+      toast('拆书报告已导出');
+    });
+    $('btnDeckReset').addEventListener('click', () => {
+      if (!confirm('清空拆书结果与重组章纲？已写入第②页的章纲不会被删除。')) return;
+      const p = project();
+      p.deckBook = emptyDeckBook();
+      deckRawText = '';
+      $('deckPaste').value = '';
+      $('deckFile').value = '';
+      saveState(); renderDeck(p);
+      toast('拆书数据已清空');
+    });
     $('btnForeAdd').addEventListener('click', addForeshadow);
     $('f-foreName').addEventListener('keydown', e => { if (e.key === 'Enter') addForeshadow(); });
     $('foreList').addEventListener('input', e => {

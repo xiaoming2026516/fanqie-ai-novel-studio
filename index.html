@@ -61,6 +61,7 @@
         <button class="tab" data-tab="studio">⑦ AI 编辑室</button>
         <button class="tab" data-tab="world">⑧ 世界观 / 关系图</button>
         <button class="tab" data-tab="review">⑨ 复盘迭代</button>
+        <button class="tab" data-tab="deck">⑩ 拆书重组</button>
       </nav>
 
       <!-- ① 作品设定 -->
@@ -571,6 +572,78 @@
             <h3>AI 深度复盘（最近 6 章）</h3>
             <pre id="aiLoopReport" class="info-preview"></pre>
           </div>
+        </div>
+      </section>
+
+      <!-- ⑩ 拆书重组 -->
+      <section class="panel" id="panel-deck">
+        <div class="panel-head">
+          <div>
+            <h2>拆书重组</h2>
+            <p>不让 AI 从零编：上传对标作品 TXT，提取节奏曲线 / 故事骨架 / 关键转折，再让 AI 按拆出的骨架重组你的章纲。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost" id="btnDeckReset">清空</button>
+            <button class="btn ghost" id="btnDeckExport">导出报告</button>
+            <button class="btn ghost" id="btnDeckCopy">复制结论</button>
+            <button class="btn primary" id="btnDeckAnalyze">AI 拆书</button>
+          </div>
+        </div>
+
+        <div class="notice info">
+          <strong>只做结构，不抄情节：</strong>拆书提取的是节奏位置、功能块与转折方式，供你重组自己的故事；不要把对标文的情节和句子照搬进自己的稿子，否则会变成抄袭。对标 TXT 只在你的浏览器里读取，不上传服务器，也不写入工程 JSON。
+        </div>
+
+        <div class="deck-grid">
+          <div class="card">
+            <h3>① 上传对标作品</h3>
+            <p class="muted">选一本你要对标的作品 TXT，纯前端读取。建议 3—10 万字；超长文本会按章节 / 字数分批拆。</p>
+            <input type="file" id="deckFile" accept=".txt,text/plain" hidden>
+            <div class="deck-file-row">
+              <button class="btn ghost sm" id="btnDeckPick">选择 TXT 文件</button>
+              <span id="deckFileInfo" class="muted">未选择文件</span>
+            </div>
+            <textarea id="deckPaste" rows="5" placeholder="也可以直接在这里粘贴对标正文（粘贴内容优先于文件）"></textarea>
+            <div id="deckMeta" class="deck-meta"></div>
+          </div>
+
+          <div class="card">
+            <h3>② 拆书角度</h3>
+            <label class="field">
+              <span>对标类型 <em>决定提取重点</em></span>
+              <select id="f-deckKind">
+                <option value="爆款爽文">爆款爽文（看爽点密度与钩子）</option>
+                <option value="悬疑灵异">悬疑灵异（看悬念递进与反转）</option>
+                <option value="慢热成长">慢热成长（看人物弧光与积累）</option>
+                <option value="短故事">短故事（看单篇结构与反转位置）</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>我特别想学什么 <em>可留空</em></span>
+              <input id="f-deckFocus" type="text" placeholder="例：开篇三章怎么钩人、每章结尾怎么留钩子">
+            </label>
+            <div id="deckBatchInfo" class="deck-batch-info"></div>
+            <p class="muted">拆书按批调用模型，字数越多消耗越大。建议先用 3—5 章试跑，看准了再拆整本。</p>
+          </div>
+        </div>
+
+        <div class="deck-results">
+          <div class="card"><h3>节奏曲线</h3><pre id="deckRhythm" class="info-preview"></pre></div>
+          <div class="card"><h3>故事骨架</h3><pre id="deckSkeleton" class="info-preview"></pre></div>
+          <div class="card"><h3>关键转折</h3><pre id="deckTurns" class="info-preview"></pre></div>
+        </div>
+
+        <div class="card deck-plan">
+          <div class="deck-plan-head">
+            <h3>③ 按拆出的骨架重组章纲</h3>
+            <div class="head-actions">
+              <button class="btn ghost sm" id="btnDeckPlanCopy">复制草案</button>
+              <button class="btn ghost sm" id="btnDeckPlanApply">写入大纲</button>
+              <button class="btn accent sm" id="btnDeckPlan">生成重组章纲</button>
+            </div>
+          </div>
+          <p class="muted">用自己的设定 + 上面拆出的骨架生成新章纲（参考结构，不抄情节）。「写入大纲」会覆盖第②页的章纲，但不动正文；写入前会自动存一版快照，可在第⑨页退回。</p>
+          <pre id="deckPlanText" class="info-preview"></pre>
         </div>
       </section>
     </main>

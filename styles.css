@@ -418,3 +418,18 @@ table.mini th{background:#f5f0e5}
 .ver-tag{font-weight:700;color:var(--accent-dark);font-size:12px;flex:none}
 .ver-info{flex:1;font-size:11px;color:var(--ink-2);line-height:1.5}
 @media(max-width:1100px){.loop-cards{grid-template-columns:1fr}.loop-grid,.loop-reports{grid-template-columns:1fr}}
+
+/* ⑩ 拆书重组 */
+.deck-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+.deck-grid .card>textarea{width:100%;resize:vertical;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);line-height:1.7;font-size:12px;margin-top:8px}
+.deck-file-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0 4px}
+.deck-meta,.deck-batch-info{margin-top:10px;font-size:12px;color:var(--ink-3);line-height:1.7}
+.deck-meta b,.deck-batch-info b{color:var(--accent-dark)}
+.deck-results{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:14px}
+.deck-results .info-preview{max-height:340px;overflow:auto;background:#fcfaf6;border:1px solid var(--line);border-radius:8px;padding:12px;min-height:120px}
+.deck-results .info-preview:empty::after{content:'尚未拆书';color:var(--ink-3)}
+.deck-plan-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.deck-plan-head h3{margin:0}
+.deck-plan .info-preview{max-height:420px;overflow:auto;background:#fcfaf6;border:1px solid var(--line);border-radius:8px;padding:12px;min-height:80px}
+.deck-plan .info-preview:empty::after{content:'尚未生成重组章纲';color:var(--ink-3)}
+@media(max-width:1100px){.deck-grid,.deck-results{grid-template-columns:1fr}}
